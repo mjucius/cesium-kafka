@@ -6,6 +6,19 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+- Runtime dependencies (Dependabot PR [#45]): Micrometer 1.17.2 → 1.17.3 and Logback 1.6.7 → 1.6.8.
+  Micrometer 1.17.3 lists documentation and dependency updates only. Logback 1.6.8 changes the
+  output of its own `JsonEncoder` and fixes `KryoDecoder`; the app logs through its
+  `CompactJsonEncoder` and uses neither, so its log output is the same.
+- Build only ([#45]): Gradle 9.8.2 → 9.9.3, Error Prone 2.51.0 → 2.52.0, NullAway 0.14.3 → 0.14.4
+  and the Spotless plugin 8.10.4 → 8.11.0. Dependabot proposed Gradle 9.9.0; the wrapper goes to
+  9.9.3 instead, because 9.9.1 and 9.9.2 fix seven security advisories that affect 9.8.2 and 9.9.0
+  alike, one of them critical (code injection through version catalog accessors). The distribution
+  and the committed `gradle-wrapper.jar` match Gradle's published SHA-256 checksums. Error Prone's
+  new `ValueClassEquals` check and NullAway 0.14.4 report nothing in the build. Spotless 8.11.0
+  changes only its google-java-format default, and the build formats with palantir-java-format.
+
 ## [2.1.6] - 2026-11-27
 
 Patch release. Logback moves to 1.6.7, `actions/setup-java` moves to 6.3.0, and cutting a new
