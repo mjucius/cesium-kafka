@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [2.1.7] - 2026-12-09
+
+Patch release. Micrometer moves to 1.17.3 and Logback to 1.6.8, and the build moves to Gradle 9.9.3,
+which fixes seven Gradle security advisories. Every CI and nightly lane passed on these versions in
+runs on the merged head. The app's config keys, headers and tracker wire format are the same as in
+2.1.6.
+
 ### Changed
 - Runtime dependencies (Dependabot PR [#45]): Micrometer 1.17.2 → 1.17.3 and Logback 1.6.7 → 1.6.8.
   Micrometer 1.17.3 lists documentation and dependency updates only. Logback 1.6.8 changes the
@@ -832,7 +839,8 @@ delivery as observed by `read_committed` consumers of the destination.
   records are duplicate-injection / data-loss primitives. See [`SECURITY.md`](SECURITY.md) and the
   operations guide.
 
-[Unreleased]: https://github.com/mjucius/cesium-kafka/compare/v2.1.6...HEAD
+[Unreleased]: https://github.com/mjucius/cesium-kafka/compare/v2.1.7...HEAD
+[2.1.7]: https://github.com/mjucius/cesium-kafka/compare/v2.1.6...v2.1.7
 [2.1.6]: https://github.com/mjucius/cesium-kafka/compare/v2.1.5...v2.1.6
 [2.1.5]: https://github.com/mjucius/cesium-kafka/compare/v2.1.4...v2.1.5
 [2.1.4]: https://github.com/mjucius/cesium-kafka/compare/v2.1.3...v2.1.4
