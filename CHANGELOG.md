@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [2.1.8] - 2026-12-15
+
+Patch release. Jackson moves to 2.23.1, which fixes four advisories that cesium can't reach, and
+Micrometer moves to 1.18.0. Every CI and nightly lane passed on these versions in runs on the merged
+head. The app's config keys, metric names, headers and tracker wire format are the same as in 2.1.7.
+
 ### Changed
 - Runtime dependencies (Dependabot PR [#47]): Micrometer 1.17.3 → 1.18.0, which brings the
   Prometheus client from 1.7.0 to 1.10.0, and Jackson 2.22.4 → 2.23.1. Micrometer now rejects
@@ -15,7 +21,10 @@ All notable changes to this project will be documented in this file. The format 
   2.23.1 is used for the fixes below.
 - Build only ([#47]): Error Prone 2.52.0 → 2.53.0 and the Spotless plugin 8.11.0 → 8.12.0. Neither
   reports anything new in the build.
-- Test infrastructure: `ShardFootprintTest` no longer lets JOL attach HotSpot's Serviceability Agent
+- CI action (Dependabot PR [#46]): `softprops/action-gh-release` 3.0.4 → 3.0.5, pinned to the commit
+  its release tag names. Rerunning a release now replaces the generated notes instead of repeating
+  them. The v2.1.8 release run is the first to use it.
+- Test infrastructure ([#48]): `ShardFootprintTest` no longer lets JOL attach HotSpot's Serviceability Agent
   to the test JVM (`-Djol.skipHotspotSAAttach=true`). On macOS 27.3 that attach left the JVM
   suspended and hung the core tests; CI on Linux was not affected. The measured footprint is still
   40.54 B/entry at 1M entries.
@@ -860,7 +869,8 @@ delivery as observed by `read_committed` consumers of the destination.
   records are duplicate-injection / data-loss primitives. See [`SECURITY.md`](SECURITY.md) and the
   operations guide.
 
-[Unreleased]: https://github.com/mjucius/cesium-kafka/compare/v2.1.7...HEAD
+[Unreleased]: https://github.com/mjucius/cesium-kafka/compare/v2.1.8...HEAD
+[2.1.8]: https://github.com/mjucius/cesium-kafka/compare/v2.1.7...v2.1.8
 [2.1.7]: https://github.com/mjucius/cesium-kafka/compare/v2.1.6...v2.1.7
 [2.1.6]: https://github.com/mjucius/cesium-kafka/compare/v2.1.5...v2.1.6
 [2.1.5]: https://github.com/mjucius/cesium-kafka/compare/v2.1.4...v2.1.5
