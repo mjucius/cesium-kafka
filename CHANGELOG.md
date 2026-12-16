@@ -6,6 +6,23 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+- Runtime dependencies (Dependabot PR [#47]): Micrometer 1.17.3 → 1.18.0, which brings the
+  Prometheus client from 1.7.0 to 1.10.0, and Jackson 2.22.4 → 2.23.1. Micrometer now rejects
+  colliding Prometheus names when a meter is registered instead of at scrape time; cesium's meters
+  don't collide. Jackson 2.23 also rejects overlong, surrogate and out-of-range UTF-8 sequences in
+  YAML, so a config file containing one now fails to load. Dependabot proposed Jackson 2.23.0;
+  2.23.1 is used for the fixes below.
+- Build only ([#47]): Error Prone 2.52.0 → 2.53.0 and the Spotless plugin 8.11.0 → 8.12.0. Neither
+  reports anything new in the build.
+
+### Security
+- Jackson 2.23.1 fixes four medium-severity advisories that affect 2.22.4 and 2.23.0:
+  CVE-2026-142546, CVE-2026-142548 and CVE-2026-150521 in jackson-databind's polymorphic typing, and
+  CVE-2026-142547, a hash-collision CPU cost in jackson-core's JSON parser. cesium enables no
+  polymorphic typing and parses only the operator's YAML config, so it can't reach them, but
+  scanners flag the older versions.
+
 ## [2.1.7] - 2026-12-09
 
 Patch release. Micrometer moves to 1.17.3 and Logback to 1.6.8, and the build moves to Gradle 9.9.3,
