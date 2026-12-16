@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file. The format 
   2.23.1 is used for the fixes below.
 - Build only ([#47]): Error Prone 2.52.0 → 2.53.0 and the Spotless plugin 8.11.0 → 8.12.0. Neither
   reports anything new in the build.
+- Test infrastructure: `ShardFootprintTest` no longer lets JOL attach HotSpot's Serviceability Agent
+  to the test JVM (`-Djol.skipHotspotSAAttach=true`). On macOS 27.3 that attach left the JVM
+  suspended and hung the core tests; CI on Linux was not affected. The measured footprint is still
+  40.54 B/entry at 1M entries.
 
 ### Security
 - Jackson 2.23.1 fixes four medium-severity advisories that affect 2.22.4 and 2.23.0:
