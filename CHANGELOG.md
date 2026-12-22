@@ -6,6 +6,28 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [2.1.9] - 2026-12-21
+
+Patch release for the build and release tooling. Gradle moves to 9.9.4, which fixes two Gradle
+security advisories. The app's code and runtime dependencies are the same as in 2.1.8. Every CI and
+nightly lane passed in runs on the merged head.
+
+### Changed
+- Build only (Dependabot PR [#50]): Gradle 9.9.3 → 9.9.4. The distribution and the committed
+  `gradle-wrapper.jar` match Gradle's published SHA-256 checksums.
+- CI actions (Dependabot PR [#49]): `gradle/actions/setup-gradle` 6.4.1 → 6.5.0 and
+  `softprops/action-gh-release` 3.0.5 → 3.0.6, each pinned to the commit its release tag names.
+  setup-gradle's new Develocity options are off unless configured, and these workflows don't set
+  them. action-gh-release 3.0.6 only updates its bundled dependencies, and the v2.1.9 release run is
+  the first to use it.
+
+### Security
+- Gradle 9.9.4 fixes code injection through Kotlin DSL plugin accessors (critical) and
+  `includeModule` repository filters that matched names as regular expressions (high). It also
+  updates the bundled Commons Codec, MINA SSHD and dd-plist to fix published advisories. This build
+  uses Kotlin DSL plugin accessors but no `includeModule` filters. Gradle runs only at build time and
+  isn't in the distribution archives.
+
 ## [2.1.8] - 2026-12-15
 
 Patch release. Jackson moves to 2.23.1, which fixes four advisories that cesium can't reach, and
@@ -869,7 +891,8 @@ delivery as observed by `read_committed` consumers of the destination.
   records are duplicate-injection / data-loss primitives. See [`SECURITY.md`](SECURITY.md) and the
   operations guide.
 
-[Unreleased]: https://github.com/mjucius/cesium-kafka/compare/v2.1.8...HEAD
+[Unreleased]: https://github.com/mjucius/cesium-kafka/compare/v2.1.9...HEAD
+[2.1.9]: https://github.com/mjucius/cesium-kafka/compare/v2.1.8...v2.1.9
 [2.1.8]: https://github.com/mjucius/cesium-kafka/compare/v2.1.7...v2.1.8
 [2.1.7]: https://github.com/mjucius/cesium-kafka/compare/v2.1.6...v2.1.7
 [2.1.6]: https://github.com/mjucius/cesium-kafka/compare/v2.1.5...v2.1.6
