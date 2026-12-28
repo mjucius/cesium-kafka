@@ -6,6 +6,19 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+- Runtime dependencies (Dependabot PR [#52]): Micrometer 1.18.0 → 1.18.1 and Logback 1.6.8 → 1.6.10.
+  Micrometer 1.18.1 fixes its AOP aspects, `StatsdMeterRegistry`, `KafkaMetrics` and
+  `VirtualThreadMetrics`, and cesium uses none of them. Logback 1.6.9 and 1.6.10 harden the separate
+  `logback-*-kryo` modules, which cesium doesn't ship. The only other code change is a new helper
+  method in `TylerConfiguratorBase`, so the app's log output is the same.
+- Test only ([#52]): Awaitility 4.3.0 → 4.4.0, used by the integration tests.
+- CI action (Dependabot PR [#51]): `softprops/action-gh-release` 3.0.6 → 3.1.0, pinned to the commit
+  its release tag names. It checks uploaded assets before it publishes a release, and now fails when
+  two files would get the same asset name. The release uploads one `.tar` and one `.zip` with
+  different names, so that doesn't affect it. It also no longer retries a failed publish request;
+  3.1.1 adds recovery for that. The next release run is the first to use it.
+
 ## [2.1.9] - 2026-12-21
 
 Patch release for the build and release tooling. Gradle moves to 9.9.4, which fixes two Gradle
