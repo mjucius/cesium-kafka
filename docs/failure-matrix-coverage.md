@@ -46,7 +46,7 @@ Legend for the Lane column:
 | D-8 | Payload fetch fails transiently ⇒ penalty box | `DegradationIT` (penalty-box isolation); `KafkaSeekFetcherTest`, `FetchCandidatesTest`, `DispatchLoopTest` penalty-box skip | nightly + unit |
 | D-9 | Payload gone (retention/compaction/size) ⇒ DLQ policy txn | `PayloadExpiryDlqIT` | PR |
 | D-10 | Open foreign txn holds LSO below a committed COMPLETE ⇒ HW barrier | `LsoBarrierHazardIT` (non-negotiable, §11.3-4) | PR + kip848 |
-| D-11 | Dispatch txn exceeds `transaction.timeout` ⇒ server abort | `DispatchLoopTest` (abort == retry); batch bounds prevent | unit; see [gap 4](#gaps-and-concerns) |
+| D-11 | Dispatch txn exceeds `transaction.timeout` ⇒ server abort | `DispatchTransactionTimeoutIT` (the broker aborts an open transaction; the same loop retries it); `DispatchLoopTest` (abort == retry); batch bounds prevent | PR; see [gap 4](#gaps-and-concerns) |
 | D-12 | Huge due backlog ⇒ time-sliced drain, bounded poll gap | `DispatchLoopTest` (due-storm poll-gap) and `RebalanceScaleIT` (`cesium.dispatch.poll.gap.seconds` bounded under backlog); `BackpressureIT` (§5.3 bounded-memory pause/resume: `cesium.shard.paused` / `cesium.pending.entries` under backlog) | nightly + unit |
 | D-13 | `commitTransaction` ambiguous (live) ⇒ in-doubt, never restore | `DispatchLoopTest` in-doubt fault injection; `TrackerBackedStoreContract` drop+re-recover converges | unit + contract |
 | D-14 | Predecessor stalled between accepted `sendOffsets` and `commit`; commits after takeover | `BarrierOrderingI8IT` (non-negotiable, §11.3-5) | PR + kip848 |
@@ -171,10 +171,13 @@ consumer protocol when the §8 tuning or the K8s static-membership recipe sets t
    exactly-once impact (NTP assumed). The `dispatch_lag` histogram surfaces it; no correctness test
    gates it. It is listed for completeness and needs no fix.
 
-4. **D-11 (dispatch txn exceeds `transaction.timeout`): unit-only.** Covered by `DispatchLoopTest`
-   (server abort ≡ retry) and prevented in practice by the batch bounds (D8); there is no dedicated
-   IT that drives a real server-side transaction timeout. Low risk (the abort path is the same as
-   D-2, which has an IT); a forced-timeout IT could be added in a later hardening pass.
+4. **D-11 (dispatch txn exceeds `transaction.timeout`): closed for a stall before the commit.**
+   `DispatchTransactionTimeoutIT` holds a dispatch transaction open after its sends and offsets until
+   the broker aborts it, then lets the loop commit. On `apache/kafka:4.4.0` that commit fails with
+   `InvalidTxnStateException`, which the loop treats as an abort: it replaces the producer, restores
+   the batch and retries, with no restart. Not covered by an IT: a timeout that lands while the loop is
+   still sending, which `DispatchLoopTest` covers only as a generic abort. The batch bounds (D8)
+   prevent both in practice.
 
 5. **I-10 / D-15 park-and-degrade: unit-only.** The park-and-degrade state machine is unit-tested
    on both sides (`IngestLoopTest`, `DispatchLoopTest`
