@@ -57,3 +57,7 @@ Dispatch batch default is 10,000 entries.
 > The outcome type has a fourth value besides the tri-state: `CARRY_OVER`, for entries left
 > unfetched when the byte budget trips. They return to pending with no penalty, because nothing
 > failed (`FetchOutcome`).
+>
+> The byte budget counts each record's key, value, and header keys and values. Header bytes were
+> added after 2.1.9: small payloads with large headers could otherwise pass the budget many times
+> over. Per-object JVM overhead is still not counted.

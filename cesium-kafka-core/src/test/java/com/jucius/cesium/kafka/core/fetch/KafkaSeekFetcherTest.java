@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.jucius.cesium.kafka.core.config.DispatchConfig;
 import com.jucius.cesium.kafka.testkit.ArrayDueBatch;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
@@ -20,6 +21,8 @@ import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.WakeupException;
+import org.apache.kafka.common.header.Header;
+import org.apache.kafka.common.header.internals.RecordHeader;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.record.TimestampType;
 import org.junit.jupiter.api.Test;
@@ -35,8 +38,8 @@ import org.junit.jupiter.api.Test;
  * decompression — exactly what the §7.2 budget protects the heap from. {@code MockConsumer} hands
  * back whatever {@code ConsumerRecord}s the test fabricates, so these tests pin the accounting
  * rule instead: explicit serialized sizes win; records fabricated without sizes fall back to the
- * key/value array lengths (identical under byte-array serdes). See the
- * {@code KafkaSeekFetcher.recordBytes} TODO for the sizing refinements deliberately out of scope.
+ * key/value array lengths (identical under byte-array serdes). Header keys and values count too;
+ * per-object overhead does not.
  */
 class KafkaSeekFetcherTest {
 
@@ -53,7 +56,7 @@ class KafkaSeekFetcherTest {
         return new TopicPartition(TOPIC, partition);
     }
 
-    private static ConsumerRecord<byte[], byte[]> record(int partition, long offset, int valueSize) {
+    private static ConsumerRecord<byte[], byte[]> record(int partition, long offset, int valueSize, Header... headers) {
         return new ConsumerRecord<>(
                 TOPIC,
                 partition,
@@ -64,7 +67,7 @@ class KafkaSeekFetcherTest {
                 valueSize,
                 null,
                 new byte[valueSize],
-                new RecordHeaders(),
+                new RecordHeaders(headers),
                 Optional.empty());
     }
 
@@ -355,6 +358,74 @@ class KafkaSeekFetcherTest {
         assertEquals(FetchOutcome.FOUND, result.outcome(0), "the tripping record itself proceeds");
         assertEquals(FetchOutcome.CARRY_OVER, result.outcome(1));
         assertEquals(1_000, counter("cesium.fetch.bytes"));
+    }
+
+    @Test
+    void headerHeavyBatchStaysWithinTheBudgetPlusOneRecord() {
+        // The default dispatch.batch bounds, filled with small payloads that carry 10 KiB of headers
+        // each. Counting only key and value would see 1 MB here and keep all ~103 MB resident.
+        int entries = DispatchConfig.Batch.DEFAULT_MAX_ENTRIES;
+        long budget = DispatchConfig.Batch.DEFAULT_MAX_BYTES;
+        RecordHeader header = new RecordHeader("trace-context", new byte[10 * 1024]); // shared: keeps the test small
+        int valueSize = 100;
+        long residentPerRecord = valueSize + "trace-context".length() + 10 * 1024;
+        assignWithLogStartZero(0);
+        long[] offsets = new long[entries];
+        for (int i = 0; i < entries; i++) {
+            offsets[i] = i;
+            consumer.addRecord(record(0, i, valueSize, header));
+        }
+
+        FetchResult result = fetcher.fetch(ArrayDueBatch.of(new int[entries], offsets), budget, NOW + 30_000);
+
+        int found = 0;
+        while (found < entries && result.outcome(found) == FetchOutcome.FOUND) {
+            found++;
+        }
+        long resident = found * residentPerRecord;
+        assertTrue(
+                resident >= budget && resident < budget + residentPerRecord,
+                "retained " + resident + " bytes in " + found + " records against a budget of " + budget);
+        for (int i = found; i < entries; i++) {
+            assertEquals(FetchOutcome.CARRY_OVER, result.outcome(i));
+        }
+        assertEquals(resident, counter("cesium.fetch.bytes"));
+    }
+
+    @Test
+    void recordWhoseHeadersAloneExceedTheBudgetStillMakesProgress() {
+        assignWithLogStartZero(0);
+        consumer.addRecord(record(0, 5, 10, new RecordHeader("h", new byte[1_000])));
+        consumer.addRecord(record(0, 6, 10, new RecordHeader("h", new byte[1_000])));
+
+        FetchResult first = fetcher.fetch(ArrayDueBatch.of(new int[] {0, 0}, new long[] {5, 6}), 500, NOW + 30_000);
+        assertEquals(FetchOutcome.FOUND, first.outcome(0), "an oversized record is fetched alone, never starved");
+        assertEquals(FetchOutcome.CARRY_OVER, first.outcome(1));
+
+        // MockConsumer drops records once polled, so the carried-over one is offered again.
+        consumer.addRecord(record(0, 6, 10, new RecordHeader("h", new byte[1_000])));
+        FetchResult second = fetcher.fetch(ArrayDueBatch.of(new int[] {0}, new long[] {6}), 500, NOW + 30_000);
+        assertEquals(FetchOutcome.FOUND, second.outcome(0), "the next pass picks up the carried-over record");
+    }
+
+    @Test
+    void byteAccountingIncludesHeaderKeysAndNullableValues() {
+        assertEquals(10, KafkaSeekFetcher.recordBytes(record(0, 5, 10)), "no headers, no extra bytes");
+        assertEquals(
+                10 + (1 + 20) + (2 + 0) + (3 + 0) + (1 + 5),
+                KafkaSeekFetcher.recordBytes(record(
+                        0,
+                        5,
+                        10,
+                        new RecordHeader("a", new byte[20]),
+                        new RecordHeader("bb", null),
+                        new RecordHeader("ccc", new byte[0]),
+                        new RecordHeader("a", new byte[5]))), // repeated keys each count
+                "header keys and values both count; a null value counts as zero");
+        assertEquals(
+                10 + 2 + 1,
+                KafkaSeekFetcher.recordBytes(record(0, 5, 10, new RecordHeader("\u00e9", new byte[1]))),
+                "keys count as UTF-8 bytes, not chars");
     }
 
     @Test

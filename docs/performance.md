@@ -371,13 +371,13 @@ re-fetches at dispatch time. The cost model and mitigations:
   partitions.
 
 The fetch budget is enforced where record sizes become known (`dispatch.batch.max-bytes`, default
-32 MiB decompressed): a 10 k-entry candidate batch of 1 MB records becomes ~32 transactions of
-~32 MiB instead of 10 GB of heap. In `LargePayloadPerfIT`, 32 × 1 MiB drained in 8 dispatch
-transactions at a 4 MiB budget (= ⌈32 MiB / 4 MiB⌉) rather than 1, so truncate-and-carry-over works
-and R8 holds.
+32 MiB decompressed, counting keys, values and headers): a 10 k-entry candidate batch of 1 MB
+records becomes ~32 transactions of ~32 MiB instead of 10 GB of heap. In `LargePayloadPerfIT`,
+32 × 1 MiB drained in 8 dispatch transactions at a 4 MiB budget (= ⌈32 MiB / 4 MiB⌉) rather than 1,
+so truncate-and-carry-over works and R8 holds.
 
 **Observability:** `cesium_fetch_duration_seconds` (histogram; attributes cold-segment / degraded-
-broker cost), `cesium_fetch_bytes_total` (decompressed volume, for the budget),
+broker cost), `cesium_fetch_bytes_total` (decompressed volume including headers, for the budget),
 `cesium_fetch_penalized_partitions` (penalty-box occupancy), `cesium_fetch_attempts_total` /
 `_misses_total` / `_unfetchable_total`.
 

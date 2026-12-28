@@ -36,7 +36,7 @@ public interface SeekFetcher extends AutoCloseable {
      *
      * @param candidates the batch drained by {@code pollDue} (grouped per source partition,
      *     offsets ascending — the heap's natural output)
-     * @param maxBytes the decompressed payload byte budget for this pass (§7.2, D8)
+     * @param maxBytes the decompressed byte budget (keys, values and headers) for this pass (§7.2, D8)
      * @param deadlineMs absolute wall-clock deadline (epoch ms) for the whole pass
      * @return the per-candidate classification; valid until the next {@code fetch} call
      */

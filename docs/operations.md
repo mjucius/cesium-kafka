@@ -635,7 +635,7 @@ In Prometheus exposition, counters end in `_total`; timers expose `_seconds_coun
 | `cesium_fetch_attempts_total` | counter | | seek-fetch attempts |
 | `cesium_fetch_misses_total` | counter | | seek-fetch misses |
 | `cesium_fetch_unfetchable_total` | counter | | provably-expired payloads |
-| `cesium_fetch_bytes_total` | counter | | decompressed payload volume (budget observability) |
+| `cesium_fetch_bytes_total` | counter | | decompressed volume fetched: keys, values and headers (budget observability) |
 | `cesium_fetch_duration_seconds` | timer (histogram) | | per fetch pass; attributes cold-segment / degraded-broker cost |
 | `cesium_fetch_penalized_partitions` | gauge | | penalty-box occupancy |
 | `cesium_pending_entries` | gauge | `partition` | live index size; a step-collapse is the tracker-integrity canary (R-9) |

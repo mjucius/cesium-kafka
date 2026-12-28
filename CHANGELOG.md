@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+- The dispatch fetch budget (`dispatch.batch.max-bytes`) now counts header keys and values, not only
+  the record key and value. Small payloads with large headers could pass it unnoticed: with the
+  default bounds, 10,000 records of 100 bytes plus 10 KiB of headers kept 103.5 MB on the heap
+  against a 33.6 MB (32 MiB) budget. The same batch now stops at 3,242 records (33.6 MB), and the
+  rest carry over to the next pass. A single record larger than the budget is still dispatched.
+
+### Changed
+- `cesium_fetch_bytes_total` includes header bytes, so it reads higher for topics whose records
+  carry headers. Header-heavy routes may also use more, smaller dispatch transactions.
+
 ## [2.1.9] - 2026-12-21
 
 Patch release for the build and release tooling. Gradle moves to 9.9.4, which fixes two Gradle
