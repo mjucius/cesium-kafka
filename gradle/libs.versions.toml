@@ -1,14 +1,14 @@
 [versions]
 kafka = "4.4.0"
 fastutil = "8.5.19"
-micrometer = "1.18.0"
+micrometer = "1.18.1"
 # jackson/logback bumped for SCA hygiene (audit L8): jackson >= 2.23.1 clears CVE-2026-142546,
 # CVE-2026-142547, CVE-2026-142548 and CVE-2026-150521, logback >= 1.5.19 clears CVE-2025-11226 —
 # all unreachable here but flagged by scanners. Kept current via Dependabot's gradle ecosystem
 # (.github/dependabot.yml).
 jackson = "2.23.1"
 slf4j = "2.0.20"
-logback = "1.6.8"
+logback = "1.6.10"
 # kafka-clients' lz4/snappy codecs, required above the 1.11.2/1.1.10.7 that kafka-clients 4.4.0
 # declares (SCA hygiene, constraints in cesium-kafka-core): lz4-java 1.11.4 clears CVE-2026-106451
 # (JNI library extracted to a predictable temp path; producers here compress with lz4), and
@@ -25,7 +25,7 @@ junit = "6.1.3"
 junit-platform = "6.1.3"
 testcontainers = "1.21.4"
 jqwik = "1.10.2"
-awaitility = "4.3.0"
+awaitility = "4.4.0"
 jol = "0.17"
 errorprone = "2.53.0"
 nullaway = "0.14.4"
