@@ -94,8 +94,9 @@ public record DispatchConfig(
      *
      * @param maxEntries maximum entries per dispatch transaction; default 10,000 — sized so
      *     ~5–20 ms commit overhead amortizes to ≥10⁵ dispatches/s/thread
-     * @param maxBytes decompressed payload byte budget; default 32 MiB, enforced in the fetch pass
-     *     with truncate-and-carry-over because record sizes are only known there (§7.2, R8)
+     * @param maxBytes decompressed byte budget over keys, values and headers; default 32 MiB,
+     *     enforced in the fetch pass with truncate-and-carry-over because record sizes are only
+     *     known there (§7.2, R8)
      */
     public record Batch(Integer maxEntries, Long maxBytes) {
 

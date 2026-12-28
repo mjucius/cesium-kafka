@@ -90,7 +90,7 @@ headers:
 dispatch:
   batch:
     max-entries: 10000
-    max-bytes: 33554432        # 32 MiB decompressed payload budget per dispatch txn
+    max-bytes: 33554432        # 32 MiB decompressed budget (keys + values + headers) per dispatch txn
   drain:
     max-slice: PT1M            # time-sliced drain; capped at max.poll.interval.ms / 3 (design §6)
   idle-cursor-interval: PT30S  # cursor advancement cadence for quiet partitions (§3.5)

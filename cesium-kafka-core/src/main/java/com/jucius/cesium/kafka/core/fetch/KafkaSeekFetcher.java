@@ -27,6 +27,8 @@ import org.apache.kafka.common.errors.AuthorizationException;
 import org.apache.kafka.common.errors.InterruptException;
 import org.apache.kafka.common.errors.UnsupportedVersionException;
 import org.apache.kafka.common.errors.WakeupException;
+import org.apache.kafka.common.header.Header;
+import org.apache.kafka.common.utils.Utils;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,7 +91,9 @@ import org.slf4j.LoggerFactory;
  * that decompression — with byte-array deserializers these are exactly the materialized payload
  * bytes the budget protects the heap from. Records fabricated without sizes (a {@code MockConsumer}
  * convenience) fall back to the key/value array lengths, which are identical under byte-array
- * serdes.
+ * serdes. Those sizes leave headers out, so header keys and values are added on top: a retained
+ * record keeps its headers on the heap too, and small payloads can carry large ones. Per-object
+ * overhead is not counted.
  *
  * <p><strong>Threading (§6):</strong> confined to the single dispatch thread that owns the seek
  * consumer; not thread-safe. Runs strictly <em>outside</em> the dispatch transaction (§3.2).
@@ -497,19 +501,23 @@ public final class KafkaSeekFetcher implements SeekFetcher {
     /**
      * Decompressed bytes one record materializes (§7.2): the client-reported serialized key+value
      * sizes (measured after fetch decompression), falling back to array lengths for records
-     * fabricated without sizes — identical values under byte-array serdes.
+     * fabricated without sizes — identical values under byte-array serdes — plus the header keys
+     * (as UTF-8) and values. Only wanted records are sized, and {@code RelayRecordFactory} reads
+     * the same headers later. The client's {@code RecordHeader} caches the decoded key and value,
+     * so this adds no second copy.
      */
-    // TODO(§7.2 sizing refinement): header bytes and per-object overhead are not counted; if a
-    // real-path budget audit shows header-heavy payloads mattering, extend this to sum Header
-    // key/value lengths. The payload-dominant cases the budget exists for are covered by the
-    // serialized key+value sizes.
     static long recordBytes(ConsumerRecord<byte[], byte[]> record) {
         byte[] key = record.key();
         byte[] value = record.value();
         long keyBytes = record.serializedKeySize() >= 0 ? record.serializedKeySize() : (key == null ? 0 : key.length);
         long valueBytes =
                 record.serializedValueSize() >= 0 ? record.serializedValueSize() : (value == null ? 0 : value.length);
-        return keyBytes + valueBytes;
+        long headerBytes = 0;
+        for (Header header : record.headers()) {
+            byte[] headerValue = header.value(); // null is legal on the wire
+            headerBytes += Utils.utf8Length(header.key()) + (headerValue == null ? 0 : headerValue.length);
+        }
+        return keyBytes + valueBytes + headerBytes;
     }
 
     private TopicPartition topicPartition(int partition) {
