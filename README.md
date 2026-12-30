@@ -204,7 +204,7 @@ part of it.
 |---|---|
 | [Architecture](docs/architecture.md) | Topology, the two-group rationale, the shard state machine, cursor v2, diagrams |
 | [Delivery semantics](docs/delivery-semantics.md) | Invariants I1–I9, the replay-barrier proof, the `read_committed` requirement, how store writes join the transactions |
-| [Performance](docs/performance.md) | Measured hot-path/throughput/latency numbers, the replay-cost formula, sizing & tuning |
+| [Performance](docs/performance.md) | Measured hot-path/throughput/latency numbers, the replay-cost formula, sizing & tuning. [Results from before 2.2.0](docs/performance-before-2.2.md) are kept separately |
 | [The Rust experiment](docs/rust-experiment.md) | What a Rust version could do, what it showed about this one, and what 2.2.0 changed because of it |
 | [Failure-matrix coverage](docs/failure-matrix-coverage.md) | Each failure-matrix scenario mapped to the test that proves it |
 

@@ -5,41 +5,58 @@ This page records measured results against design `§11.4` (the performance targ
 target, the table shows the measured figure next to the target and the text gives the cause. Design
 `§15` risk #9 says the targets are projections until measured.
 
-Release 2.2.0 made dispatch much faster and more punctual. The dispatch figures in §3 say which version
-they were measured with. For a comparison of 2.2.0 with the code before it, and with the experimental
-Rust version that prompted the changes, see [The Rust experiment](rust-experiment.md).
+**This page describes 2.2.0.** Its results were measured on Linux. Results from earlier versions, measured
+on macOS, are kept in columns and paragraphs that say so, and the guide as it was before 2.2.0 is in
+[Performance before 2.2.0](performance-before-2.2.md).
 
-There are two classes of number, kept separate:
+> **Compare versions only within the Linux columns.** The macOS and Linux figures come from different
+> hardware, operating systems and versions of cesium at once, so a difference between them says nothing
+> about any one of these. To show what 2.2.0 changed, 2.1.9 was measured again on the Linux machine.
 
-* Apple-Silicon dev-box measurements: what was observed on the development machine. These are
-  reproducible and labelled as dev-box numbers.
-* Server-class projections and dedicated-lane targets: the hardware the design `§11.4` targets
-  assume (server x86, large L3, multi-broker cluster). Where a dev-box number diverges from the
-  target, it needs a server-class re-measurement, listed in §9.
+## 2.2.0 at a glance
+
+One instance in a container with two cores and a 2 GB limit, at its default settings. The broker and the
+load generator had the other two cores of the Linux machine in §1. 8 partitions, 200-byte records, no
+replication, 2026-12-30.
+
+| | Before 2.2.0 | 2.2.0 |
+|---|---|---|
+| Dispatch 1 million due records, in source order | 90,000/s | 166,000/s |
+| Dispatch 300,000 due records, scattered over the source | 14,700/s | 116,000/s |
+| Dispatch 1 million due records, scattered over the source | 3,200/s (another run) | 89,000/s |
+| Take in delayed records | 265,000/s | 286,000/s (no real change) |
+| Relay immediate records | 225,000/s | 235,000/s (no real change) |
+| Lateness at 1,000 records/s, 99th percentile | 7.5 s | 0.05 s |
+| Lateness at 20,000 records/s, 99th percentile | 29.7 s | 0.23 s |
+| Lateness at 50,000 records/s, 99th percentile | 16.4 s | 0.61 s |
+| First delivery after a crash and restart | 32.5 s | 3.4 s |
+| Peak memory of the container, dispatch in source order | 834 MB | 842 MB |
+
+Beyond 50,000 records per second, one instance with two cores falls behind: at 100,000 per second,
+99 % were up to 10.2 s late. "Before 2.2.0" is the code just before the dispatch changes. The benchmark is
+`benches/compare.rs` in [cesium-kafka-rust](https://github.com/mjucius/cesium-kafka-rust), and
+[The Rust experiment](rust-experiment.md) explains the changes.
 
 ---
 
-## 1. Test environment
+## 1. Test environments
 
-| | Micro (JMH) | Macro / soak (end-to-end) |
+| | Linux | macOS |
 |---|---|---|
-| Module | `cesium-kafka-benchmarks` (JMH 1.37) | `cesium-kafka-it` (`*PerfIT`, JUnit 5) |
-| Hardware | Apple M3, 8 cores, 24 GB (unified LPDDR5) | same dev box |
-| JDK | Corretto 21.0.3 (OpenJDK 64-Bit Server VM) | Temurin/Corretto 21 |
-| Broker | none (pure structure benchmarks) | Testcontainers `apache/kafka:4.3.0`, single broker, KRaft |
-| Engine | n/a | in-JVM `EngineHarness` (ingest + dispatch + re-fetch) |
-| Worker heap | `-Xmx2g` | 1 GiB test worker |
-| Counts | 1–2 M-entry structures | CI-sized (50 k–200 k); dedicated lane scales via `-Dperf.*` / `-Dsoak.*` |
-| Date | 2026-06-06 | 2026-06-06 |
+| Used for | 2.2.0, and 2.1.9 for comparison | 1.0.0 to 2.1.x |
+| Date | 2026-12-30 | 2026-06-06, and 2026-10-12 where stated |
+| Hardware | cloud VM, Intel Xeon at 2.1 GHz, 4 virtual cores, 15 GB, shared with other tenants | Apple M3, 8 cores, 24 GB (unified LPDDR5) |
+| System | Ubuntu 24.04, kernel 6.18 | macOS |
+| JDK | OpenJDK 21.0.13 | Corretto 21.0.3 |
+| Broker | `apache/kafka:4.3.0` in Docker, single broker, KRaft | the same, under Docker's Linux VM |
+
+Both used the same tests: `cesium-kafka-benchmarks` (JMH 1.37, `-Xmx2g`, 1–2 M-entry structures) for the
+hot paths in §2, and the `*PerfIT` suite in `cesium-kafka-it` (in-JVM `EngineHarness`, 1 GiB test
+worker, 50 k–200 k records) for §3. The dedicated lane scales them up via `-Dperf.*` / `-Dsoak.*`.
 
 > **Hardware caveat.** The design `§11.4` targets assume server-class x86 with a large L3 and a
-> multi-broker cluster. The numbers below are from an Apple-Silicon dev box with a single localhost
-> broker. The two metric classes that miss are (a) memory-latency-bound random access into multi-MB
-> structures and (b) `read_committed` end-to-end delay-path latency. These are the classes that
-> diverge most between this box and the target hardware. The nightly macro gate targets the
-> server-x86, multi-broker setup, and that re-measurement is still pending. The misses below are
-> reported at their dev-box values. §3 has since traced the delay-path miss to a Kafka client
-> setting, and 2.2.0 changed it.
+> multi-broker cluster. Neither machine is that: one is a laptop chip, the other a small shared VM, and
+> both ran a single local broker. A server-class measurement is still pending (§9).
 
 ---
 
@@ -50,25 +67,36 @@ Source: `./gradlew :cesium-kafka-benchmarks:jmh` → `build/results/jmh/results.
 [`cesium-kafka-benchmarks/results/RESULTS.md`](../cesium-kafka-benchmarks/results/RESULTS.md).
 2 forks × (3 warmup + 5 measurement) iterations, single thread.
 
-| Benchmark | Target (single thread) | Measured (Apple M3) | Verdict |
-|---|---|---|---|
-| index insert (`applyAdd`, 1 M-entry heap) | ≥ 15 M ops/s | 30.1 M ops/s (33.2 ns/op) | ✅ 2.0× |
-| drainDue (heap held ≥ 1 M) | ≥ 8 M ops/s *(projection)* → re-baselined ≥ 2.4 M | 2.45 M ops/s (408.9 ns/op) | ❌ 0.31× of projection |
-| replay apply (add+complete mix) | ≥ 5 M rec/s | 25.9 M rec/s (38.6 ns/op) | ✅ 5.2× |
-| ring binary-search complete | ≥ 10 M ops/s *(projection)* → re-baselined ≥ 6 M | 6.30 M ops/s (158.8 ns/op) | ❌ 0.63× of projection |
-| sidecar encode (300 entries) | ≥ 100 k ops/s | 626 k ops/s | ✅ 6.3× |
-| sidecar decode (300 entries) | ≥ 100 k ops/s | 429 k ops/s | ✅ 4.3× |
-| sidecar roundtrip (300 entries) | none (informational) | 260 k ops/s | n/a |
-| JOL footprint | ≤ 40 B/entry *(rev 1 gate: ≤ 56 B)* | 40.54 B/entry @ 1 M, 45.96 B/entry @ 10 M (`ShardFootprintTest`; 10 M = `@Tag("soak")` variant) | ✅ |
-| Steady-state allocation (`ThreadMXBean`) | ~0 B/op insert/drain | < 2 B/op (`SteadyStateAllocationTest`) | ✅ |
+2.2.0 did not change the code measured here, so the difference between the columns is the machine, not the
+version. The verdicts refer to the macOS run, which is the committed baseline.
+
+| Benchmark | Target (single thread) | macOS, Apple M3 (2026-06-06) | Verdict | Linux VM, 2.2.0 (2026-12-30) |
+|---|---|---|---|---|
+| index insert (`applyAdd`, 1 M-entry heap) | ≥ 15 M ops/s | 30.1 M ops/s (33.2 ns/op) | ✅ 2.0× | 11.8 M ops/s (85 ns/op) |
+| drainDue (heap held ≥ 1 M) | ≥ 8 M ops/s *(projection)* → re-baselined ≥ 2.4 M | 2.45 M ops/s (408.9 ns/op) | ❌ 0.31× of projection | 0.85 M ops/s (1,175 ± 509 ns/op) |
+| replay apply (add+complete mix) | ≥ 5 M rec/s | 25.9 M rec/s (38.6 ns/op) | ✅ 5.2× | 12.1 M rec/s (83 ns/op) |
+| ring binary-search complete | ≥ 10 M ops/s *(projection)* → re-baselined ≥ 6 M | 6.30 M ops/s (158.8 ns/op) | ❌ 0.63× of projection | 2.37 M ops/s (422 ns/op) |
+| sidecar encode (300 entries) | ≥ 100 k ops/s | 626 k ops/s | ✅ 6.3× | 150 k ops/s ¹ |
+| sidecar decode (300 entries) | ≥ 100 k ops/s | 429 k ops/s | ✅ 4.3× | 133 k ops/s ¹ |
+| sidecar roundtrip (300 entries) | none (informational) | 260 k ops/s | n/a | 66 k ops/s ¹ |
+| JOL footprint | ≤ 40 B/entry *(rev 1 gate: ≤ 56 B)* | 40.54 B/entry @ 1 M, 45.96 B/entry @ 10 M (`ShardFootprintTest`; 10 M = `@Tag("soak")` variant) | ✅ | same (does not depend on the machine) |
+| Steady-state allocation (`ThreadMXBean`) | ~0 B/op insert/drain | < 2 B/op (`SteadyStateAllocationTest`) | ✅ | same |
 
 `ops/s` for the `SingleShotTime` benchmarks (insert/drain/replay) is `1e9 / (ns per op)`; the raw
 JMH metric is the per-op time in parentheses.
 
+¹ On the Linux VM the JVM ran with its fast Base64 routines turned off, a setting of that environment. The
+sidecar is Base64-encoded, so these three figures are lower than the hardware allows.
+
+The VM is 2 to 3 times slower than the M3 on the index paths, and misses the insert target (15 M) as well as
+the two targets that the M3 misses. Its cores are slow and share their cache with other tenants, so this
+does not settle the open server-class question. Even the slowest path, 0.85 M ops/s, is five times the
+fastest dispatch rate measured end to end on the same VM.
+
 ### The two misses
 
 Both misses are memory-latency-bound random access into multi-MB fastutil big-list backing. Both
-targets are re-baselined to the measured dev-box floor, and the table keeps the original projection
+targets are re-baselined to the measured floor on the M3, and the table keeps the original projection
 next to the new floor.
 
 * **drainDue: 2.45 M ops/s (target 8 M).** A heap pop promotes the last leaf to the root and sifts
@@ -108,22 +136,29 @@ Measured by the `*PerfIT` suite in `cesium-kafka-it` (package `com.jucius.cesium
 the engine's own `§9` meters and the broker. Counts are CI-sized; the dedicated
 100 M / 12 GB / ZGC / 24 h soak is a manual lane (§6 below).
 
-| Macro metric | Target (CI / dedicated) | Measured (M3 dev box) | Test | Verdict |
-|---|---|---|---|---|
-| ingest sustained | ≥ 20 k / ≥ 100 k rec/s | ~180 k–360 k rec/s (50 k records; warm, coarse <1 s window) | `IngestThroughputPerfIT` | ✅ clears dedicated *(order-of-magnitude; coarse window)* |
-| dispatch, best-case burst (incl. re-fetch) | ≥ 10 k / ≥ 50 k rec/s | ~190 k rec/s burst (whole backlog due at one instant, contiguous offsets ⇒ 1 seek + sequential scan/partition; coarse ~0.2 s window) | `DispatchThroughputPerfIT` | ⚠️ index/txn path is not the bottleneck; this is a seek-friendly burst, not a sustained rate (see §3.1) |
-| dispatch, scattered-due sustained | (same target) | 2.2.0, cloud VM: 116 k rec/s for a backlog of 300 k, 89 k rec/s for 1 M. Before 2.2.0: 14.7 k and 3.2 k | `benches/compare.rs` in [cesium-kafka-rust](https://github.com/mjucius/cesium-kafka-rust) (see §3.1) | ✅ clears both targets |
-| `dispatch_lag` p99 (idle arrivals) | ≤ 250 ms | 2.2.0, cloud VM: p50 <1 ms, p99 29 ms, max 97 ms (n=300). 2.1.9 on the same VM: p99 480 ms, max 501 ms | `DispatchThroughputPerfIT` | ✅ (missed before 2.2.0, see below) |
-| 100 k simultaneous-due burst | drains within `burst/throughput` ±20%, no rebalance | drains in 0.61 s (~164 k rec/s); Δassigned/revoked/lost = 0, pollGap 0 s | `BurstPerfIT` | ✅ drains + exactly-once; membership stability is only a sanity check (see §3.3) |
-| heterogeneous-delay replay | replay ≈ traffic-since-commit ±30% (≪ history) | replay 1501 ≈ Δ 1500 vs 17 513 full ADD+tombstone history (8.6 %) | `HeterogeneousReplayPerfIT` | ✅ cursor-v2 scaling confirmed |
-| large-payload (1 MB) fetch budget | truncate-and-carry-over, not materialize-all (R8) | 32 × 1 MiB drained in 8 dispatch txns (= ⌈32 MiB / 4 MiB⌉), not 1 | `LargePayloadPerfIT` | ✅ budget enforced |
-| soak invariants (scaled) | exactly-once + never-early | 200 k entries: 200 k distinct keys, 0 never-early violations (150 ms skew tol) | `SoakPerfIT` | ✅ harness + checker work |
+| Macro metric | Target (CI / dedicated) | 2.2.0, Linux | 2.1.9, Linux | 1.0.0 to 2.1.x, macOS | Test |
+|---|---|---|---|---|---|
+| ingest sustained | ≥ 20 k / ≥ 100 k rec/s | ✅ 113–188 k rec/s | 102–164 k rec/s | ~180 k–360 k rec/s | `IngestThroughputPerfIT` |
+| dispatch, best-case burst (incl. re-fetch) | ≥ 10 k / ≥ 50 k rec/s | ✅ 97–152 k rec/s | 65–158 k rec/s | ~190 k rec/s | `DispatchThroughputPerfIT` |
+| dispatch, scattered-due | (same target) | ✅ 116 k rec/s (300 k records), 89 k (1 M) | 14.7 k and 3.2 k rec/s ² | ≈ 826 rec/s, **wrong** (§3.1) | `benches/compare.rs`; macOS: `SoakPerfIT` |
+| `dispatch_lag` p99 (idle arrivals) | ≤ 250 ms | ✅ 23–33 ms, max 89–101 ms | ❌ 474–480 ms, max 487–501 ms | ❌ ~480 ms (477–484), max ~505 ms | `DispatchThroughputPerfIT` |
+| 100 k simultaneous-due burst | drains within `burst/throughput` ±20%, no rebalance | ✅ 1.03–1.23 s (82–97 k rec/s); no rebalance, pollGap 0 s | 1.01–1.22 s (82–99 k rec/s); the same | 0.61 s (~164 k rec/s); the same | `BurstPerfIT` |
+| heterogeneous-delay replay | replay ≈ traffic-since-commit ±30% (≪ history) | ✅ 1501 ≈ Δ 1500 of 17 513 (8.6 %) | the same | the same | `HeterogeneousReplayPerfIT` |
+| large-payload (1 MB) fetch budget | truncate-and-carry-over, not materialize-all (R8) | ✅ 32 × 1 MiB in 8 dispatch txns (= ⌈32 MiB / 4 MiB⌉), not 1 | the same | the same | `LargePayloadPerfIT` |
+| soak invariants (scaled) | exactly-once + never-early | ✅ 200 k distinct keys, 0 early (150 ms tolerance), worst lateness 2.8 s | the same, 11.0 s | the same, ~122 s with the low pending limit (§3.1) | `SoakPerfIT` |
+
+² The code just before the dispatch changes, which is 2.1.9 plus the header fix in the fetch budget.
+
+On this small VM the first two rows vary more from run to run than between versions. They cover 50,000
+records in a fraction of a second (§3.2), so use the container results at the top of this page for rates.
+The burst's membership check is only a sanity check (§3.3).
 
 ### 3.1 Dispatch throughput: due records in order, and scattered
 
 How fast a backlog drains depends on where its payloads lie in the source topic.
 
-* **Best-case burst ≈ 190 k rec/s** (`DispatchThroughputPerfIT`, dev box, before 2.2.0). The whole
+* **Best-case burst** (`DispatchThroughputPerfIT`): ≈ 190 k rec/s on macOS before 2.2.0, and
+  97–152 k rec/s on the Linux VM with 2.2.0. The whole
   backlog comes due at one instant, laid out as contiguous per-partition source offsets, and held fully
   index-resident (the §5.3 high-water and store cap are raised so nothing is paused). Reading the
   payloads is one sequential scan per partition, and the drain commits in large batches. The rate is
@@ -136,19 +171,20 @@ How fast a backlog drains depends on where its payloads lie in the source topic.
   records and 3.2 k rec/s with 1 M. Since 2.2.0 all partitions are read at once, and up to 8 batches
   share one pass over the source: 116 k and 89 k rec/s. In source order, the same machine does 166 k.
 
-The scattered figures come from one cloud VM (4 cores, 15 GB) on 2026-12-30: two cores and a 2 GB limit
+The scattered figures come from the Linux VM (§1): two cores and a 2 GB limit
 for cesium, two cores for a single unreplicated broker, 8 partitions, 200-byte records. All payloads
 were in the page cache. With long delays they are not, and broker disk reads set the limit (§7).
 
 `SoakPerfIT` (200 k entries, due times spread over 2 min) is a check of the delivery guarantees at about
-1,700 records per second. Its worst lateness on that VM is 2.8 s with 2.2.0 and 11.0 s with 2.1.9.
+1,700 records per second. Its worst lateness on the Linux VM is 2.8 s with 2.2.0 and
+11.0 s with 2.1.9.
 
 > **Correction.** Up to 2.1.9 this page derived a rate of ≈ 826 rec/s for scattered dispatch from
 > `SoakPerfIT` and called it a seek limit. It was neither. The test ran with a pending limit of 10,000 per
 > partition, against a default of 2 million, so the tracker was paused with most entries unread and they
 > were found late. The test now uses the default.
 
-Ingest (~180–360 k rec/s) is producer/commit-bound and clears its target with headroom, subject to the
+Ingest is producer/commit-bound and clears its target with headroom, subject to the
 coarse-window caveat below.
 
 ### 3.2 Why the window is coarse (a measurement-precision caveat)
@@ -162,10 +198,16 @@ figures. `ThroughputResult` flags any window `< 1 s` as `COARSE WINDOW` in the t
 server-class run with larger `-Dperf.*` counts gives a longer, smoother window and the realistic
 per-instance ceiling; that is the dedicated lane's job (§9).
 
-### The `dispatch_lag` p99: 29 ms since 2.2.0, ~480 ms before
+### The `dispatch_lag` p99: about 30 ms since 2.2.0, ~480 ms before
 
-The SLO is met since 2.2.0. This section explains the earlier miss, which comes back if you raise the seek
-consumer's `fetch.max.wait.ms`. Its measurements predate 2.2.0.
+| | p50 | p99 | max |
+|---|---|---|---|
+| 2.2.0, Linux (three runs) | <1 ms | 23–33 ms | 89–101 ms |
+| 2.1.9, Linux (three runs) | ≤ 1 ms | 474–480 ms | 487–501 ms |
+| 1.0.0 to 2.1.x, macOS | 2 ms | 472–484 ms | 496–505 ms |
+
+The SLO is met since 2.2.0. The rest of this section explains the earlier miss, which comes back if you raise
+the seek consumer's `fetch.max.wait.ms`. Its measurements are from macOS and predate 2.2.0.
 
 p50 is 2 ms: an already-pending entry dispatches almost immediately. The miss is in the tail, and
 the ingest→pending pipeline does not cause it. The test (`dispatchLagP99ForIdleArrivals`)
@@ -181,8 +223,7 @@ at the end of the source partition, and the broker holds it until new data arriv
 takes milliseconds. Once it goes quiet, as it does at the end of the test's trickle, the next due
 batch waits up to 500 ms before its own fetch can go out. Two diagnostic runs with
 `fetch.max.wait.ms` at 50 ms on the seek consumer (`kafka.seek-consumer.properties`) brought p99
-down to 53–55 ms (max 62–63 ms), inside the SLO. 2.2.0 sets it to 10 ms by default. On a cloud VM, the
-same test then gave p99 = 29 ms and max = 97 ms, and 2.1.9 gave p99 = 480 ms and max = 501 ms.
+down to 53–55 ms (max 62–63 ms), inside the SLO. 2.2.0 sets it to 10 ms by default.
 
 `cesium_dispatch_lag_seconds`, and the relay timestamp this test reads, are taken when a dispatch
 batch starts, before the payload fetch and the transaction commit. They leave out that batch's fetch
@@ -194,9 +235,9 @@ fetch still shows the wait. §3.4 measures lateness where a consumer sees it.
 `BurstPerfIT` stages 100 k entries to come due at one instant and asserts that group B takes no
 `revoked`/`lost`/extra-`assigned` rebalance step and that `cesium_dispatch_poll_gap_seconds` stays low
 during the drain. At this scale those assertions cannot fail, so they do not distinguish an
-R2-correct dispatcher from a broken one. The burst drains in ≈ 0.6 s, and the dispatch consumer's
+R2-correct dispatcher from a broken one. The burst drains in about 1 s (≈ 0.6 s on macOS), and the dispatch consumer's
 `max.poll.interval.ms` is the kafka-clients default 300 s: even a single fully-blocking drain with
-zero interleaved `poll()`s would finish ~500× inside that window (the measured `pollGap` ≈ 0 s confirms
+zero interleaved `poll()`s would finish hundreds of times inside that window (the measured `pollGap` ≈ 0 s confirms
 it). Lowering `max.poll.interval.ms` would not help. For a non-interleaving drain to trip it, the
 interval would have to drop below the sub-second drain time, which is not viable for a real
 consumer. The burst's membership check stays only as a cheap guard against a catastrophic
@@ -219,9 +260,26 @@ and is untagged, so it runs on the PR lane. To run it alone, use
 `./gradlew :cesium-kafka-it:integrationTest --tests "com.jucius.cesium.kafka.it.SubSecondDelayIT"`
 (`-Dperf.subsecond.rounds` changes the 200 measured rounds).
 
-Four runs on 2026-10-12, on the Apple M3 dev box (8 cores, 24 GB) with Corretto 21.0.3 and one
-`apache/kafka:4.3.0` broker under Testcontainers, 200 measured records per delay. Three runs landed
-at the low end of each range; the fourth gave the high p50s and maxima. They predate 2.2.0.
+**2.2.0 on Linux**, three runs on the VM in §1, 200 measured records per delay:
+
+| Delay | p50 | p99 | max | relayed by ingest |
+|---|---|---|---|---|
+| 0 ms | 9–11 ms | 185–221 ms | 196–299 ms | 200 of 200 |
+| 50 ms | 4–5 ms | 140–169 ms | 163–244 ms | 24–38 of 200 |
+| 300 ms | 5–6 ms | 13–67 ms | 26–105 ms | 0 |
+| 900 ms | 5–6 ms | 12–56 ms | 18–112 ms | 0 |
+
+**2.1.9 on the same machine**, three runs:
+
+| Delay | p50 | p99 | max | relayed by ingest |
+|---|---|---|---|---|
+| 0 ms | 12–117 ms | 213–309 ms | 269–330 ms | 200 of 200 |
+| 50 ms | 8–80 ms | 174–271 ms | 243–292 ms | 49–120 of 200 |
+| 300 ms | 8–12 ms | 28–117 ms | 52–136 ms | 0 |
+| 900 ms | 7–10 ms | 30–105 ms | 52–134 ms | 0 |
+
+**2.1.0 on macOS**, four runs on 2026-10-12 on the Apple M3. Three runs landed at the low end of each range;
+the fourth gave the high p50s and maxima.
 
 | Delay | p50 | p99 | max | relayed by ingest |
 |---|---|---|---|---|
@@ -237,13 +295,16 @@ promise for them.
 
 The percentiles leave out two stretches that the test still checks:
 
-* **Warm-up**: the first 25 rounds, about the first second after the engine starts. Worst
-  lateness 0.53–0.79 s.
-* **Drain** (before 2.2.0): the rounds after the measured ones, which keep the source busy until the last measured
-  record is due. Their last records come due after the source goes quiet, so each due batch waits
-  for the seek consumer's in-flight fetch (the `dispatch_lag` p99 section above). Worst lateness
-  1.00–1.01 s. One diagnostic run with the seek consumer's `fetch.max.wait.ms` at 50 ms cut it to
-  0.11 s.
+* **Warm-up**: the first 25 rounds, about the first second after the engine starts.
+* **Drain**: the rounds after the measured ones, which keep the source busy until the last measured
+  record is due. Their last records come due after the source goes quiet. Before 2.2.0, each due batch
+  then waited for the seek consumer's in-flight fetch (the `dispatch_lag` p99 section above).
+
+| Worst lateness | Warm-up | Drain |
+|---|---|---|
+| 2.2.0, Linux | 228–307 ms | 100–202 ms |
+| 2.1.9, Linux | 307–321 ms | 980–993 ms |
+| 2.1.0, macOS | 530–790 ms | 1,000–1,010 ms (110 ms in one run with `fetch.max.wait.ms` at 50 ms) |
 
 ---
 
@@ -363,9 +424,9 @@ re-fetches at dispatch time. The cost model and mitigations:
 
 * **Cold segments.** Long delays mean the dispatch-time fetch hits segments that are no longer in
   page cache; for a P1D delay the source segment was evicted long ago. Mitigation: one `seek` + a
-  sequential forward scan serves all of a partition's due entries, for up to 8 batches together, so the midnight thundering herd
-  (10 k due from one partition) is one sequential pass instead of 10 k random seeks. Budget broker
-  disk IOPS accordingly (ops guide).
+  sequential forward scan serves all of a partition's due entries, for up to 8 batches together, so
+  the midnight thundering herd (10 k due from one partition) is one sequential pass instead of 10 k
+  random seeks. Budget broker disk IOPS accordingly (ops guide).
 * **Sparse due-sets across many partitions** degrade toward random reads. Mitigation: warm fetch
   sessions (assign the union of recently-seen partitions rather than churning assignment).
 * **Tiered/remote storage** fetches are slow by construction. Mitigation: the byte-budget
@@ -400,7 +461,7 @@ fast. They run manually or in `nightly.yml`.
 ### JMH micro-benchmarks (no broker)
 
 ```bash
-# Full suite (~80 s on the M3 box). Never wired into build/check.
+# Full suite (~80 s on the M3, ~100 s on the Linux VM). Never wired into build/check.
 ./gradlew :cesium-kafka-benchmarks:jmh
 
 # A single benchmark via the self-contained JMH jar (include regex is positional):
@@ -489,7 +550,7 @@ on the destination once, read_committed, indexed by key) and never-early (dispat
 before requested time minus a 150 ms skew tolerance). Scaled run, 200 k entries: 200 k distinct
 keys, 0 never-early violations.
 
-> **Note on `maxLate`.** On a cloud VM the scaled run was at most 2.8 s late with 2.2.0 and 11.0 s with
+> **Note on `maxLate`.** On the Linux VM the scaled run was at most 2.8 s late with 2.2.0 and 11.0 s with
 > 2.1.9. It is lateness, which the "at-or-after requested time" contract permits. Until 2.2.0 this page
 > reported ≈ 122 s, which came from the test's low pending limit (§3.1). The dedicated 100 M / 24 h
 > lane is where steady lateness is characterised against the full GC-pause-p99 < 5 ms target.
@@ -511,14 +572,22 @@ two invariants as `SoakPerfIT`, and checks that the DLQ is empty. If a child the
 kill exits with anything but its armed crash point's code, the run fails and names that child's
 log under `cesium-kafka-it/build/reports/tests/soak-children/`.
 
-| Knob (default) | Effect | Measured at the defaults |
+| Knob (default) | Effect | Measured at the defaults (macOS) |
 |---|---|---|
 | `-Dsoak.crashloop.rate=200` | records produced per second, each due 2–60 s later | 72.1 k–74.7 k records |
 | `-Dsoak.crashloop.minutes=6` | how long the kill loop runs under load | 20–25 SIGKILLs, 24–32 restarts |
 | `-Dsoak.crashloop.crashProb=0.02` | chance an armed crash point halts the child each time it fires | 4–9 halts from 8–15 armed restarts |
 | `-Dsoak.crashloop.drainMin=5` | bound on the final drain once the load and kills stop | drained in 66–67 s |
 
-Five default runs on the §1 dev box, 2026-10-12, all green:
+One default run each on the Linux VM in §1, at the same time, both green. The kills are random, so the
+runs are not identical, but late recovery after a takeover is what 2.2.0 fixes:
+
+| Version | Records | SIGKILLs | Crash-point halts | Restarts (armed) | Took | `maxLate` |
+|---|---|---|---|---|---|---|
+| 2.2.0 | 73,100 | 24 | 13 | 37 (15) | 431 s | 22 s |
+| 2.1.9 | 75,900 | 20 | 10 | 30 (11) | 446 s | 235 s |
+
+Five default runs of 2.1.0 on macOS (Apple M3), 2026-10-12, all green:
 
 | Run | Records | SIGKILLs | Crash-point halts | Restarts (armed) | Took | `maxLate` |
 |---|---|---|---|---|---|---|
@@ -543,10 +612,10 @@ separate invocations) jobs; the JMH job is `continue-on-error` (non-gating).
 Open items, tracked against design `§15` risk #9:
 
 1. `drainDue` and ring binary-search complete miss their JMH projections on Apple Silicon
-   (2.45 M vs 8 M; 6.30 M vs 10 M). Both are memory-latency bound. Re-measure on server x86 with a
-   large L3. The re-baselined floors (≥ 2.4 M / ≥ 6 M) are the dev-box values, and the original
+   (2.45 M vs 8 M; 6.30 M vs 10 M) and by more on a small x86 cloud VM (0.85 M; 2.37 M, §2). Both are
+   memory-latency bound. Re-measure on a dedicated x86 server with a large L3. The re-baselined floors (≥ 2.4 M / ≥ 6 M) are the M3 values, and the original
    projections are kept for the server run.
-2. `dispatch_lag` p99 meets its 250 ms SLO since 2.2.0 (29 ms on a cloud VM, §3). Confirm it on a
+2. `dispatch_lag` p99 meets its 250 ms SLO since 2.2.0 (23–33 ms on the Linux VM, §3). Confirm it on a
    server-class cluster.
 3. Scattered-due dispatch clears its targets since 2.2.0 (§3.1), with one broker and all payloads in the
    page cache. Re-measure on a multi-broker cluster with cold segments and real disk IOPS, and determine

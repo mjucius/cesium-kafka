@@ -4,6 +4,10 @@ Measured numbers for the `KafkaTrackerStore` hot paths. Per design §15 risk #9,
 are projections until measured; this file records the measurement. Analysis of the misses and how
 these numbers fit with the macro results is in [`docs/performance.md`](../../docs/performance.md).
 
+> **macOS, Apple M3.** This is the committed baseline, measured on 2026-06-06 with 1.0.0. The code it
+> measures is unchanged in 2.2.0. Section 2 of [`docs/performance.md`](../../docs/performance.md) also
+> has a run on a Linux VM, which is different hardware and not comparable with this one.
+
 ## Run metadata
 
 | | |

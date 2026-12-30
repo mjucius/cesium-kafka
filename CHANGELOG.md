@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+- Documentation: `docs/performance.md` now leads with results for 2.2.0, measured on Linux next to 2.1.9 on
+  the same machine. The earlier results from macOS are labelled as such, and the guide as it was in 2.1.9
+  is kept as `docs/performance-before-2.2.md`.
+
 ## [2.2.0] - 2026-12-30
 
 Minor release. Dispatch is much faster and more punctual, because of what an experimental Rust version,
