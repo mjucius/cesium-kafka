@@ -6,6 +6,25 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-30
+
+Minor release. Dispatch is much faster and more punctual, because of what an experimental Rust version,
+[cesium-kafka-rust](https://github.com/mjucius/cesium-kafka-rust), showed about this one. On the same
+machine, a backlog of 300,000 due records scattered over the source topic now goes out at 116,000
+records per second instead of 14,700. At 1,000 records per second, 99% arrive within 0.05 s of the
+requested time instead of 7.5 s. After a crash and restart, delivery resumes within about 3 s instead
+of 33 s.
+[The Rust experiment](https://github.com/mjucius/cesium-kafka/blob/main/docs/rust-experiment.md) has
+the story and all numbers.
+
+Config keys, headers and the tracker wire format are unchanged from 2.1.9, so upgrading and rolling
+back only takes a restart. One behavior to know about: under a backlog, overdue records can go out
+slightly out of due order. Nothing goes out early.
+
+### Added
+- Documentation: `docs/rust-experiment.md`, on what a Rust version could do, what it showed, and what
+  changed here because of it. `docs/performance.md` has new dispatch figures.
+
 ### Fixed
 - The dispatch fetch budget (`dispatch.batch.max-bytes`) now counts header keys and values, not only
   the record key and value. Small payloads with large headers could pass it unnoticed: with the
@@ -20,6 +39,9 @@ All notable changes to this project will be documented in this file. The format 
   `route.relay.on-unrelayable`. Before, it was retried endlessly and blocked its source partition.
 
 ### Changed
+- Test only: `SoakPerfIT` runs with the default pending limit. At its old limit of 10,000 per partition
+  the tracker was paused, and the ≈ 826 records per second that the documentation derived from the test
+  was that pause, not the speed of dispatch.
 - Dispatch reads the payloads of all source partitions at the same time instead of one partition after
   another, and continues where the last read stopped instead of seeking again for every batch.
 - Dispatch reads the tracker until it has caught up before it plans the next batches. At high rates
@@ -929,7 +951,8 @@ delivery as observed by `read_committed` consumers of the destination.
   records are duplicate-injection / data-loss primitives. See [`SECURITY.md`](SECURITY.md) and the
   operations guide.
 
-[Unreleased]: https://github.com/mjucius/cesium-kafka/compare/v2.1.9...HEAD
+[Unreleased]: https://github.com/mjucius/cesium-kafka/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/mjucius/cesium-kafka/compare/v2.1.9...v2.2.0
 [2.1.9]: https://github.com/mjucius/cesium-kafka/compare/v2.1.8...v2.1.9
 [2.1.8]: https://github.com/mjucius/cesium-kafka/compare/v2.1.7...v2.1.8
 [2.1.7]: https://github.com/mjucius/cesium-kafka/compare/v2.1.6...v2.1.7

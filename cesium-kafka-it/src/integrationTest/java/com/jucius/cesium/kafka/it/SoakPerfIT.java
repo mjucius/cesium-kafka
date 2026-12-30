@@ -90,6 +90,9 @@ class SoakPerfIT extends KafkaIT {
                 .destination(destination)
                 .dlq(dlq)
                 .delayMax(Duration.ofMillis(MIN_LEAD_MS + WINDOW_MS).plusMinutes(5))
+                // The production default. At the harness's 10,000 the tracker is paused with most entries
+                // unread, and maxLate measures that pause instead of the dispatch path.
+                .maxPendingPerPartition(2_000_000L)
                 .build();
         harness.start();
 

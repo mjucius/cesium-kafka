@@ -51,6 +51,10 @@ What is supported, and how stable:
   main implementation; database-backed stores can plug in.
 - No silent failure modes. Every fault path ends in a retry, an explicit DLQ record, a degraded
   health flag + alert, or a fail-fast with a runbook entry.
+- Compared with a rewrite. An experimental Rust version,
+  [cesium-kafka-rust](https://github.com/mjucius/cesium-kafka-rust), showed where this one lost time,
+  and 2.2.0 closed most of the gap in dispatch. [The Rust experiment](docs/rust-experiment.md) tells
+  the story, with numbers.
 - Benchmarked. [docs/performance.md](docs/performance.md) has the performance and sizing numbers:
   JMH hot-path benchmarks, macro throughput/latency, the memory worksheet, and the replay-cost
   formula, with each result compared against its target.
@@ -201,6 +205,7 @@ part of it.
 | [Architecture](docs/architecture.md) | Topology, the two-group rationale, the shard state machine, cursor v2, diagrams |
 | [Delivery semantics](docs/delivery-semantics.md) | Invariants I1–I9, the replay-barrier proof, the `read_committed` requirement, how store writes join the transactions |
 | [Performance](docs/performance.md) | Measured hot-path/throughput/latency numbers, the replay-cost formula, sizing & tuning |
+| [The Rust experiment](docs/rust-experiment.md) | What a Rust version could do, what it showed about this one, and what 2.2.0 changed because of it |
 | [Failure-matrix coverage](docs/failure-matrix-coverage.md) | Each failure-matrix scenario mapped to the test that proves it |
 
 **Extend it / decisions**

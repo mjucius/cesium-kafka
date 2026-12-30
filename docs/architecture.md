@@ -285,7 +285,7 @@ membership survives arbitrarily deep due-storms:
 
 ```java
 while (running) {
-    long timeout = clamp(store.nextDeadlineMs() - clock.millis(), 0, 30_000);
+    long timeout = clamp(store.nextDeadlineMs() - clock.millis(), 0, 500);
     var records = trackerConsumer.poll(Duration.ofMillis(timeout));   // sleep + intake + heartbeat
     applyToStore(records);                    // R1/R2; may lower nextDeadline
     resolveNewAssignments();                  // I8: committed → integrity/identity → barrier snapshot
@@ -302,6 +302,8 @@ while (running) {
 }
 ```
 
+- **Sleeps of at most 500 ms.** Partitions assigned during a `poll()` are only recovered once it
+  returns, so a longer sleep would delay every takeover.
 - **No missed wakeups, no busy-polling.** An earlier-deadline ADD can only arrive via `poll()`, which
   returns immediately on new records; `nextDeadlineMs()` sets the timeout otherwise. No timers, no
   condition variables, no fixed-interval spin.

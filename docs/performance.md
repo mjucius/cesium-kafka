@@ -5,6 +5,10 @@ This page records measured results against design `§11.4` (the performance targ
 target, the table shows the measured figure next to the target and the text gives the cause. Design
 `§15` risk #9 says the targets are projections until measured.
 
+Release 2.2.0 made dispatch much faster and more punctual. The dispatch figures in §3 say which version
+they were measured with. For a comparison of 2.2.0 with the code before it, and with the experimental
+Rust version that prompted the changes, see [The Rust experiment](rust-experiment.md).
+
 There are two classes of number, kept separate:
 
 * Apple-Silicon dev-box measurements: what was observed on the development machine. These are
@@ -35,7 +39,7 @@ There are two classes of number, kept separate:
 > diverge most between this box and the target hardware. The nightly macro gate targets the
 > server-x86, multi-broker setup, and that re-measurement is still pending. The misses below are
 > reported at their dev-box values. §3 has since traced the delay-path miss to a Kafka client
-> setting.
+> setting, and 2.2.0 changed it.
 
 ---
 
@@ -108,42 +112,44 @@ the engine's own `§9` meters and the broker. Counts are CI-sized; the dedicated
 |---|---|---|---|---|
 | ingest sustained | ≥ 20 k / ≥ 100 k rec/s | ~180 k–360 k rec/s (50 k records; warm, coarse <1 s window) | `IngestThroughputPerfIT` | ✅ clears dedicated *(order-of-magnitude; coarse window)* |
 | dispatch, best-case burst (incl. re-fetch) | ≥ 10 k / ≥ 50 k rec/s | ~190 k rec/s burst (whole backlog due at one instant, contiguous offsets ⇒ 1 seek + sequential scan/partition; coarse ~0.2 s window) | `DispatchThroughputPerfIT` | ⚠️ index/txn path is not the bottleneck; this is a seek-friendly burst, not a sustained rate (see §3.1) |
-| dispatch, scattered-due sustained | (same target) | ≈ 826 rec/s under scattered due times (from `SoakPerfIT`: 200 k entries, maxLate ~122 s over a 120 s due-window ⇒ ~242 s drain) | `SoakPerfIT` | ❌ below the 10 k CI target; fetch/seek-bound (risk #8/#9); needs a server-class multi-broker re-measure |
-| `dispatch_lag` p99 (idle arrivals) | ≤ 250 ms | p50 2 ms, p99 ~480 ms (477–484), max ~505 ms (n=300) | `DispatchThroughputPerfIT` | ❌ miss, see below |
+| dispatch, scattered-due sustained | (same target) | 2.2.0, cloud VM: 116 k rec/s for a backlog of 300 k, 89 k rec/s for 1 M. Before 2.2.0: 14.7 k and 3.2 k | `benches/compare.rs` in [cesium-kafka-rust](https://github.com/mjucius/cesium-kafka-rust) (see §3.1) | ✅ clears both targets |
+| `dispatch_lag` p99 (idle arrivals) | ≤ 250 ms | 2.2.0, cloud VM: p50 <1 ms, p99 29 ms, max 97 ms (n=300). 2.1.9 on the same VM: p99 480 ms, max 501 ms | `DispatchThroughputPerfIT` | ✅ (missed before 2.2.0, see below) |
 | 100 k simultaneous-due burst | drains within `burst/throughput` ±20%, no rebalance | drains in 0.61 s (~164 k rec/s); Δassigned/revoked/lost = 0, pollGap 0 s | `BurstPerfIT` | ✅ drains + exactly-once; membership stability is only a sanity check (see §3.3) |
 | heterogeneous-delay replay | replay ≈ traffic-since-commit ±30% (≪ history) | replay 1501 ≈ Δ 1500 vs 17 513 full ADD+tombstone history (8.6 %) | `HeterogeneousReplayPerfIT` | ✅ cursor-v2 scaling confirmed |
 | large-payload (1 MB) fetch budget | truncate-and-carry-over, not materialize-all (R8) | 32 × 1 MiB drained in 8 dispatch txns (= ⌈32 MiB / 4 MiB⌉), not 1 | `LargePayloadPerfIT` | ✅ budget enforced |
 | soak invariants (scaled) | exactly-once + never-early | 200 k entries: 200 k distinct keys, 0 never-early violations (150 ms skew tol) | `SoakPerfIT` | ✅ harness + checker work |
 
-### 3.1 Dispatch throughput: best-case burst vs scattered sustained
+### 3.1 Dispatch throughput: due records in order, and scattered
 
-The two dispatch rows in the table above measure the same dispatch+re-fetch subsystem on two very
-different workloads, and they differ by ~230×.
+How fast a backlog drains depends on where its payloads lie in the source topic.
 
-* **Best-case burst ≈ 190 k rec/s** (`DispatchThroughputPerfIT`). This is the most seek-friendly,
-  commit-amortized layout possible: the whole backlog comes due at one instant, laid out as
-  contiguous per-partition source offsets, and held fully index-resident (the §5.3 high-water and
-  store cap are raised so nothing is paused). The `KafkaSeekFetcher` does one `seek` + a sequential
-  forward scan per partition (the §7 / risk #8 seek-friendly extreme), and the drain commits in large
-  batches. The ~190 k rec/s is read off `cesium_dispatch_records_total` over a coarse ~0.2 s window (a
-  handful of batch commits; see §3.2). It is not a deployment SLA. It shows that the index and
-  transaction path are not the bottleneck: the heap pop, ring search, and EOS commit keep up with
-  six-figure bursts on this box.
+* **Best-case burst ≈ 190 k rec/s** (`DispatchThroughputPerfIT`, dev box, before 2.2.0). The whole
+  backlog comes due at one instant, laid out as contiguous per-partition source offsets, and held fully
+  index-resident (the §5.3 high-water and store cap are raised so nothing is paused). Reading the
+  payloads is one sequential scan per partition, and the drain commits in large batches. The rate is
+  read off `cesium_dispatch_records_total` over a coarse ~0.2 s window (see §3.2), so it is not a
+  deployment SLA. It shows that the index and transaction path are not the bottleneck.
 
-* **Scattered-due sustained ≈ 826 rec/s** (`SoakPerfIT`). Under realistic heterogeneous due times,
-  the due-set at any instant is sparse across partitions, so the re-fetch degrades toward random
-  seeks (risk #8, §7), per-transaction batches shrink, and the single dispatch thread becomes
-  fetch/seek-bound. The soak drains 200 k entries with maxLate ~122 s over a 120 s due-window, i.e.
-  ~242 s to drain ⇒ ≈ 826 rec/s. That is below the ≥ 10 k CI dispatch target on this single-broker
-  box. It is a throughput ceiling, with no exactly-once or never-early failure (earliness = 0; this
-  is bounded lateness, see §6). Size deployments against this number, not 190 k.
+* **Scattered** means that records due at the same time are spread over the whole backlog, as happens
+  when delays vary widely. Before 2.2.0 every batch then read through much of the same part of the source
+  again, one partition after another, so the rate fell as the backlog grew: 14.7 k rec/s with 300 k
+  records and 3.2 k rec/s with 1 M. Since 2.2.0 all partitions are read at once, and up to 8 batches
+  share one pass over the source: 116 k and 89 k rec/s. In source order, the same machine does 166 k.
 
-So the index/transaction path is not the bottleneck (burst 190 k), while sustained scattered
-dispatch is fetch/seek-bound (~826 rec/s here) and needs a server-class, multi-broker
-re-measurement. The relevant risks are risk #8 (seek-fetch I/O amplification) and risk #9 (the
-projected ~50–100 k/s per-instance ceiling is a re-fetch/commit bound that a single localhost broker
-both under- and over-states depending on the layout). Ingest (~180–360 k rec/s) is
-producer/commit-bound and clears its target with headroom, subject to the same coarse-window caveat.
+The scattered figures come from one cloud VM (4 cores, 15 GB) on 2026-12-30: two cores and a 2 GB limit
+for cesium, two cores for a single unreplicated broker, 8 partitions, 200-byte records. All payloads
+were in the page cache. With long delays they are not, and broker disk reads set the limit (§7).
+
+`SoakPerfIT` (200 k entries, due times spread over 2 min) is a check of the delivery guarantees at about
+1,700 records per second. Its worst lateness on that VM is 2.8 s with 2.2.0 and 11.0 s with 2.1.9.
+
+> **Correction.** Up to 2.1.9 this page derived a rate of ≈ 826 rec/s for scattered dispatch from
+> `SoakPerfIT` and called it a seek limit. It was neither. The test ran with a pending limit of 10,000 per
+> partition, against a default of 2 million, so the tracker was paused with most entries unread and they
+> were found late. The test now uses the default.
+
+Ingest (~180–360 k rec/s) is producer/commit-bound and clears its target with headroom, subject to the
+coarse-window caveat below.
 
 ### 3.2 Why the window is coarse (a measurement-precision caveat)
 
@@ -156,7 +162,10 @@ figures. `ThroughputResult` flags any window `< 1 s` as `COARSE WINDOW` in the t
 server-class run with larger `-Dperf.*` counts gives a longer, smoother window and the realistic
 per-instance ceiling; that is the dedicated lane's job (§9).
 
-### The `dispatch_lag` p99 miss (~480 ms vs the 250 ms SLO)
+### The `dispatch_lag` p99: 29 ms since 2.2.0, ~480 ms before
+
+The SLO is met since 2.2.0. This section explains the earlier miss, which comes back if you raise the seek
+consumer's `fetch.max.wait.ms`. Its measurements predate 2.2.0.
 
 p50 is 2 ms: an already-pending entry dispatches almost immediately. The miss is in the tail, and
 the ingest→pending pipeline does not cause it. The test (`dispatchLagP99ForIdleArrivals`)
@@ -172,12 +181,8 @@ at the end of the source partition, and the broker holds it until new data arriv
 takes milliseconds. Once it goes quiet, as it does at the end of the test's trickle, the next due
 batch waits up to 500 ms before its own fetch can go out. Two diagnostic runs with
 `fetch.max.wait.ms` at 50 ms on the seek consumer (`kafka.seek-consumer.properties`) brought p99
-down to 53–55 ms (max 62–63 ms), inside the SLO. Since then cesium sets it to 10 ms by default. The
-measurements on this page predate that, so the SLO still carries this annotation:
-
-> **`dispatch_lag` p99 ≤ 250 ms**: *idle-arrival; p50 = 2 ms; ~480 ms p99 at Kafka's default
-> seek-consumer `fetch.max.wait.ms` (500 ms), from batches that come due after the source partition
-> goes quiet; ~55 ms p99 with it at 50 ms.*
+down to 53–55 ms (max 62–63 ms), inside the SLO. 2.2.0 sets it to 10 ms by default. On a cloud VM, the
+same test then gave p99 = 29 ms and max = 97 ms, and 2.1.9 gave p99 = 480 ms and max = 501 ms.
 
 `cesium_dispatch_lag_seconds`, and the relay timestamp this test reads, are taken when a dispatch
 batch starts, before the payload fetch and the transaction commit. They leave out that batch's fetch
@@ -216,7 +221,7 @@ and is untagged, so it runs on the PR lane. To run it alone, use
 
 Four runs on 2026-10-12, on the Apple M3 dev box (8 cores, 24 GB) with Corretto 21.0.3 and one
 `apache/kafka:4.3.0` broker under Testcontainers, 200 measured records per delay. Three runs landed
-at the low end of each range; the fourth gave the high p50s and maxima.
+at the low end of each range; the fourth gave the high p50s and maxima. They predate 2.2.0.
 
 | Delay | p50 | p99 | max | relayed by ingest |
 |---|---|---|---|---|
@@ -234,7 +239,7 @@ The percentiles leave out two stretches that the test still checks:
 
 * **Warm-up**: the first 25 rounds, about the first second after the engine starts. Worst
   lateness 0.53–0.79 s.
-* **Drain**: the rounds after the measured ones, which keep the source busy until the last measured
+* **Drain** (before 2.2.0): the rounds after the measured ones, which keep the source busy until the last measured
   record is due. Their last records come due after the source goes quiet, so each due batch waits
   for the seek consumer's in-flight fetch (the `dispatch_lag` p99 section above). Worst lateness
   1.00–1.01 s. One diagnostic run with the seek consumer's `fetch.max.wait.ms` at 50 ms cut it to
@@ -358,7 +363,7 @@ re-fetches at dispatch time. The cost model and mitigations:
 
 * **Cold segments.** Long delays mean the dispatch-time fetch hits segments that are no longer in
   page cache; for a P1D delay the source segment was evicted long ago. Mitigation: one `seek` + a
-  sequential forward scan serves all of a partition's due entries, so the midnight thundering herd
+  sequential forward scan serves all of a partition's due entries, for up to 8 batches together, so the midnight thundering herd
   (10 k due from one partition) is one sequential pass instead of 10 k random seeks. Budget broker
   disk IOPS accordingly (ops guide).
 * **Sparse due-sets across many partitions** degrade toward random reads. Mitigation: warm fetch
@@ -484,13 +489,9 @@ on the destination once, read_committed, indexed by key) and never-early (dispat
 before requested time minus a 150 ms skew tolerance). Scaled run, 200 k entries: 200 k distinct
 keys, 0 never-early violations.
 
-> **Note on `maxLate`.** Soak `maxLate` reflects the sustained scattered-dispatch rate from §3.1. It grows
-> with scale (≈ 2 s at 20 k, ≈ 122 s at 200 k over a 120 s window) because a single dispatch thread
-> with re-fetch is the throughput limiter at scale. The 122 s figure corresponds to the ≈ 826 rec/s
-> sustained scattered-dispatch ceiling in §3.1 (~242 s to drain 200 k). That is below the 10 k CI
-> dispatch target on this single-broker box, a fetch/seek bound (risk #8/#9) that needs a
-> server-class re-measure. It is lateness, which the "at-or-after requested time" contract permits;
-> there is no earliness and no exactly-once violation (earliness = 0). The dedicated 100 M / 24 h
+> **Note on `maxLate`.** On a cloud VM the scaled run was at most 2.8 s late with 2.2.0 and 11.0 s with
+> 2.1.9. It is lateness, which the "at-or-after requested time" contract permits. Until 2.2.0 this page
+> reported ≈ 122 s, which came from the test's low pending limit (§3.1). The dedicated 100 M / 24 h
 > lane is where steady lateness is characterised against the full GC-pause-p99 < 5 ms target.
 
 ### Crash-loop soak (design §11.3-12)
@@ -545,14 +546,12 @@ Open items, tracked against design `§15` risk #9:
    (2.45 M vs 8 M; 6.30 M vs 10 M). Both are memory-latency bound. Re-measure on server x86 with a
    large L3. The re-baselined floors (≥ 2.4 M / ≥ 6 M) are the dev-box values, and the original
    projections are kept for the server run.
-2. `dispatch_lag` p99 ~480 ms vs the 250 ms SLO came from the seek consumer's `fetch.max.wait.ms`
-   (Kafka's default of 500 ms) once a source partition goes quiet (§3). cesium now sets 10 ms;
-   re-measure the SLO with it.
-3. Sustained scattered-due dispatch ≈ 826 rec/s is below the 10 k CI target (§3.1). The
-   single-thread re-fetch goes random-seek under sparse due-sets (risk #8) and per-transaction
-   batches shrink. Re-measure on a dedicated multi-broker cluster (warm fetch sessions, real disk
-   IOPS) and determine whether a partition-affine seek-consumer pool (a possible future
-   `dispatch.fetch.parallelism`) is needed. The 190 k best-case burst does not measure this.
+2. `dispatch_lag` p99 meets its 250 ms SLO since 2.2.0 (29 ms on a cloud VM, §3). Confirm it on a
+   server-class cluster.
+3. Scattered-due dispatch clears its targets since 2.2.0 (§3.1), with one broker and all payloads in the
+   page cache. Re-measure on a multi-broker cluster with cold segments and real disk IOPS, and determine
+   whether a partition-affine seek-consumer pool (a possible future `dispatch.fetch.parallelism`) is
+   still needed.
 4. Throughput windows are coarse (~0.1–0.2 s) because localhost I/O is fast. Re-run with larger
    `-Dperf.*` counts on a server-class host for a smooth, representative per-instance ceiling
    (localhost does not stress the risk-#9 ~50–100 k/s re-fetch/commit bound). The six-figure burst

@@ -582,6 +582,9 @@ delays this hits cold (non-page-cache) segments, so budget broker disk IOPS for 
 - One `seek` + a sequential forward scan serves all of a partition's due entries. The midnight
   thundering herd (10 k due from one partition) is one sequential pass instead of 10 k random seeks,
   so budget sequential read bandwidth for bursty due-sets.
+- Under a backlog, up to 8 batches (`dispatch.batch.max-entries` each) share that scan, and all
+  partitions are scanned at the same time, so reads from several source partitions reach the broker at
+  once.
 - Sparse due-sets across many partitions degrade toward random reads, the harder IOPS case.
   Budget random-read IOPS for the worst-case scattered-due profile of your workload.
 - Tiered / remote storage fetches are slow. The byte-budget truncate-and-carry-over still bounds
