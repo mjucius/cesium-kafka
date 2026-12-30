@@ -87,6 +87,13 @@ public final class KafkaClientFactory {
     /** Tuned seek-consumer default: {@code max.partition.fetch.bytes} 8 MiB (§8). */
     static final String SEEK_MAX_PARTITION_FETCH_BYTES = "8388608";
 
+    /**
+     * Tuned seek-consumer default: {@code fetch.max.wait.ms}. A pass that ends at the end of the
+     * source log leaves a fetch in flight there, and the next pass can only send its own once the
+     * broker has answered that one. Kafka's 500 ms would delay each such batch by up to that long.
+     */
+    static final String SEEK_FETCH_MAX_WAIT_MS = "10";
+
     private final CesiumConfig config;
     private final String effectiveInstanceId;
 
@@ -244,9 +251,9 @@ public final class KafkaClientFactory {
 
     /**
      * Properties for the dispatch-side payload <strong>seek consumer</strong> (design §7): tuned
-     * defaults ({@code fetch.max.bytes=64 MiB}, {@code max.partition.fetch.bytes=8 MiB} — sized
-     * for bulk sequential re-fetch; the ops guide notes the decompression-factor interaction with
-     * the §5.4 heap budget — both overridable), common map, seek-consumer overlay, then the locked
+     * defaults ({@code fetch.max.bytes=64 MiB}, {@code max.partition.fetch.bytes=8 MiB},
+     * {@code fetch.max.wait.ms=10} — sized for bulk sequential re-fetch; the ops guide notes the decompression-factor interaction with
+     * the §5.4 heap budget — all overridable), common map, seek-consumer overlay, then the locked
      * keys.
      *
      * <p><strong>Group-less by design:</strong> the seek consumer joins no group and commits no
@@ -268,6 +275,7 @@ public final class KafkaClientFactory {
         // 1. Tuned defaults (§8) — overridable by operator maps.
         props.setProperty(ConsumerConfig.FETCH_MAX_BYTES_CONFIG, SEEK_FETCH_MAX_BYTES);
         props.setProperty(ConsumerConfig.MAX_PARTITION_FETCH_BYTES_CONFIG, SEEK_MAX_PARTITION_FETCH_BYTES);
+        props.setProperty(ConsumerConfig.FETCH_MAX_WAIT_MS_CONFIG, SEEK_FETCH_MAX_WAIT_MS);
         // 2. Common passthrough, then 3. the per-client overlay (overlay wins).
         props.putAll(config.kafka().properties());
         props.putAll(config.kafka().seekConsumer().properties());

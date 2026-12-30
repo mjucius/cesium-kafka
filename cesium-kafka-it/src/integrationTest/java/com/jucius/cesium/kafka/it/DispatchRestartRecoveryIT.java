@@ -29,7 +29,11 @@ import org.junit.jupiter.api.Test;
  */
 class DispatchRestartRecoveryIT extends KafkaIT {
 
-    private static final long LATENESS_BOUND_MS = 20_000;
+    /**
+     * The restart happens about 10 s before the entries are due, so this also catches a loop that
+     * sleeps out a long poll before it recovers the partitions assigned during it.
+     */
+    private static final long LATENESS_BOUND_MS = 10_000;
 
     private EngineHarness harness;
 

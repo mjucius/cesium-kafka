@@ -19,7 +19,7 @@ import java.util.Objects;
  * @param maxBatchBytes decompressed payload byte budget handed to the seek fetcher
  *     ({@code dispatch.batch.max-bytes}, §7.2)
  * @param maxPollTimeout ceiling on the event loop's poll timeout (§6's
- *     {@code clamp(nextDeadline - now, 0, 30s)})
+ *     {@code clamp(nextDeadline - now, 0, maxPollTimeout)})
  * @param drainSlice maximum back-to-back transaction time before the loop returns to a real poll
  *     ({@code dispatch.drain.max-slice}; validated ≤ {@code max.poll.interval.ms / 3} upstream)
  * @param idleCursorInterval how long a partition may go untouched before its cursor advances in a
@@ -66,8 +66,14 @@ public record DispatchLoopConfig(
         Duration retryBackoffInitial,
         Duration retryBackoffMax) {
 
-    /** Default poll-timeout ceiling (§6 pseudocode's 30 s clamp). */
-    public static final Duration DEFAULT_MAX_POLL_TIMEOUT = Duration.ofSeconds(30);
+    /**
+     * Default poll-timeout ceiling. A rebalance completes inside {@code poll()}, which then keeps
+     * sleeping: newly assigned partitions are paused until their cursor is resolved, so no record
+     * can end the call early. This ceiling is therefore how long a takeover may sit idle before
+     * recovery starts, and it must stay far below any lateness a restart may cause. Two polls per
+     * second cost an idle loop next to nothing.
+     */
+    public static final Duration DEFAULT_MAX_POLL_TIMEOUT = Duration.ofMillis(500);
 
     /** Default consecutive-failure count that flips the loop into park-and-degrade. */
     public static final int DEFAULT_PARK_THRESHOLD = 5;

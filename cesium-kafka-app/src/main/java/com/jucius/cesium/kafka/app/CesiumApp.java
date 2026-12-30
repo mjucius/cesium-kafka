@@ -72,7 +72,7 @@ public final class CesiumApp {
 
     /**
      * The heartbeat-age ceiling the health layer treats as "wedged" — well above the dispatch poll
-     * ceiling (§6 default 30 s) so a quiet, idle loop sleeping in {@code poll()} is never a false
+     * ceiling (§6 default 500 ms) so a quiet, idle loop sleeping in {@code poll()} is never a false
      * negative; the 1 s health sampler refreshes far faster.
      */
     static final Duration LIVENESS_STALE_AFTER = Duration.ofSeconds(90);

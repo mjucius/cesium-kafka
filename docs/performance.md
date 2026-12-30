@@ -172,10 +172,10 @@ at the end of the source partition, and the broker holds it until new data arriv
 takes milliseconds. Once it goes quiet, as it does at the end of the test's trickle, the next due
 batch waits up to 500 ms before its own fetch can go out. Two diagnostic runs with
 `fetch.max.wait.ms` at 50 ms on the seek consumer (`kafka.seek-consumer.properties`) brought p99
-down to 53–55 ms (max 62–63 ms), inside the SLO. The default is unchanged, so the SLO carries this
-annotation:
+down to 53–55 ms (max 62–63 ms), inside the SLO. Since then cesium sets it to 10 ms by default. The
+measurements on this page predate that, so the SLO still carries this annotation:
 
-> **`dispatch_lag` p99 ≤ 250 ms**: *idle-arrival; p50 = 2 ms; ~480 ms p99 at the default
+> **`dispatch_lag` p99 ≤ 250 ms**: *idle-arrival; p50 = 2 ms; ~480 ms p99 at Kafka's default
 > seek-consumer `fetch.max.wait.ms` (500 ms), from batches that come due after the source partition
 > goes quiet; ~55 ms p99 with it at 50 ms.*
 
@@ -545,8 +545,9 @@ Open items, tracked against design `§15` risk #9:
    (2.45 M vs 8 M; 6.30 M vs 10 M). Both are memory-latency bound. Re-measure on server x86 with a
    large L3. The re-baselined floors (≥ 2.4 M / ≥ 6 M) are the dev-box values, and the original
    projections are kept for the server run.
-2. `dispatch_lag` p99 ~480 ms vs the 250 ms SLO. It comes from the seek consumer's default
-   `fetch.max.wait.ms` (500 ms) once a source partition goes quiet (§3). Decide whether cesium should set a lower default; at 50 ms, p99 was ~55 ms.
+2. `dispatch_lag` p99 ~480 ms vs the 250 ms SLO came from the seek consumer's `fetch.max.wait.ms`
+   (Kafka's default of 500 ms) once a source partition goes quiet (§3). cesium now sets 10 ms;
+   re-measure the SLO with it.
 3. Sustained scattered-due dispatch ≈ 826 rec/s is below the 10 k CI target (§3.1). The
    single-thread re-fetch goes random-seek under sparse due-sets (risk #8) and per-transaction
    batches shrink. Re-measure on a dedicated multi-broker cluster (warm fetch sessions, real disk

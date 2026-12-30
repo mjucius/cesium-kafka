@@ -3,9 +3,13 @@ package com.jucius.cesium.kafka.it;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.jucius.cesium.kafka.api.headers.CesiumHeaders;
+import com.jucius.cesium.kafka.core.config.RelayConfig;
+import com.jucius.cesium.kafka.core.config.Role;
 import com.jucius.cesium.kafka.core.headers.DlqReasons;
+import com.jucius.cesium.kafka.core.headers.RelayTimestampPolicy;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -99,5 +103,53 @@ class UnrelayableDlqIT extends KafkaIT {
                 "exactly one unrelayable DLQ record");
 
         harness.stop();
+    }
+
+    /**
+     * With {@code relay.timestamp: SOURCE} the relay keeps the source timestamp, and a destination
+     * with {@code message.timestamp.before.max.ms} rejects an old one on every attempt
+     * (INVALID_TIMESTAMP). Covers the immediate relay (ingest) and the delayed one (dispatch).
+     */
+    @Test
+    void relayWithARejectedTimestampLandsInTheDlqAndTheFollowingRecordIsDelivered() {
+        String source = createTopic("src", 1);
+        String destination = createTopic(
+                "dst", 1, Map.of(TopicConfig.MESSAGE_TIMESTAMP_BEFORE_MAX_MS_CONFIG, Long.toString(3_600_000L)));
+        String dlq = createTopic("dlq", 1);
+        harness = EngineHarness.builder()
+                .source(source)
+                .destination(destination)
+                .dlq(dlq)
+                .roles(Role.INGEST, Role.DISPATCH)
+                .relay(new RelayConfig(RelayTimestampPolicy.SOURCE, null, null))
+                .build();
+        harness.start();
+
+        long now = System.currentTimeMillis();
+        long tooOld = now - 2 * 3_600_000L;
+        try (Producer<byte[], byte[]> producer = newProducer()) {
+            // One bad record per batch on purpose: only then does the client surface
+            // InvalidTimestampException; with several it reports InvalidRecordException.
+            produce(producer, source, 0, tooOld, "old-now", "a");
+            produce(producer, source, 0, now, "ok", "b");
+            producer.flush();
+            assertTimestampRejectionInDlq(readExactlyCommitted(dlq, 1, WAIT).get(0), "old-now");
+            assertEquals(
+                    "ok", utf8(readExactlyCommitted(destination, 1, WAIT).get(0).key()));
+
+            long due = System.currentTimeMillis() + 3_000;
+            produce(producer, source, 0, tooOld, "old-later", "c", h(CesiumHeaders.DELIVER_AT, Long.toString(due)));
+            producer.flush();
+            assertTimestampRejectionInDlq(readExactlyCommitted(dlq, 2, WAIT).get(1), "old-later");
+            assertEquals(1, readExactlyCommitted(destination, 1, WAIT).size(), "the rejected relay never committed");
+        }
+        harness.stop();
+    }
+
+    private static void assertTimestampRejectionInDlq(ConsumerRecord<byte[], byte[]> dead, String key) {
+        assertEquals(key, utf8(dead.key()));
+        assertEquals(DlqReasons.UNRELAYABLE, headerValue(dead.headers(), CesiumHeaders.ERROR_REASON));
+        String detail = headerValue(dead.headers(), CesiumHeaders.ERROR_DETAIL);
+        assertTrue(detail != null && detail.contains("InvalidTimestampException"), detail);
     }
 }

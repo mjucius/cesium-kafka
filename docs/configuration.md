@@ -102,7 +102,8 @@ cesium overrides these client defaults (design `§8`):
 - Ingest and tracker consumers: `group.instance.id` derived from `instance-id` (static membership,
   D21); omitted under `instance-id: random`.
 - Seek consumer: `max.partition.fetch.bytes=8M`, `fetch.max.bytes=64M` (mind the decompression-factor
-  interaction with the heap budget; see [operations.md](operations.md) §JVM & heap).
+  interaction with the heap budget; see [operations.md](operations.md) §JVM & heap),
+  `fetch.max.wait.ms=10` (Kafka's 500 ms would hold up batches that come due on a quiet source).
 
 ### Locked Kafka keys (rejected with an explanation)
 

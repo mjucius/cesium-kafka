@@ -198,8 +198,8 @@ class RebalanceScaleIT {
 
     /**
      * The recent inter-poll gap stays well under {@code max.poll.interval.ms} (5 min): replay runs
-     * off the callback and never stalls the group-B poll loop (§6, R-2). The IT poll ceiling is 2 s,
-     * so a healthy idle gap is a couple of seconds; a wedge would show minutes.
+     * off the callback and never stalls the group-B poll loop (§6, R-2). The loop polls at least
+     * every 500 ms, so a healthy idle gap is well under a second; a wedge would show minutes.
      */
     private void assertPollGapBounded(String slot) {
         double gapSeconds =

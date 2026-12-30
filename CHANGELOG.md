@@ -12,8 +12,17 @@ All notable changes to this project will be documented in this file. The format 
   default bounds, 10,000 records of 100 bytes plus 10 KiB of headers kept 103.5 MB on the heap
   against a 33.6 MB (32 MiB) budget. The same batch now stops at 3,242 records (33.6 MB), and the
   rest carry over to the next pass. A single record larger than the budget is still dispatched.
+- An instance that takes over tracker partitions starts recovering them within half a second. Before,
+  the dispatch loop could first sleep out a poll of up to 30 s, so after a crash and restart overdue
+  records waited about 33 s; now it's about 3 s.
+- A relay that the destination rejects for its timestamp (`message.timestamp.before.max.ms` or
+  `message.timestamp.after.max.ms`, possible with `route.relay.timestamp: SOURCE`) now follows
+  `route.relay.on-unrelayable`. Before, it was retried endlessly and blocked its source partition.
 
 ### Changed
+- The seek consumer's `fetch.max.wait.ms` defaults to 10 ms instead of Kafka's 500 ms, so a batch that
+  comes due on a quiet source partition no longer waits for an earlier fetch to run out. Set it in
+  `kafka.seek-consumer.properties` to change it back.
 - `cesium_fetch_bytes_total` includes header bytes, so it reads higher for topics whose records
   carry headers. Header-heavy routes may also use more, smaller dispatch transactions.
 - Runtime dependencies (Dependabot PR [#52]): Micrometer 1.18.0 → 1.18.1 and Logback 1.6.8 → 1.6.10.

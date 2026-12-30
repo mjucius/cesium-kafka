@@ -12,6 +12,7 @@ import com.jucius.cesium.kafka.core.config.DelayConfig;
 import com.jucius.cesium.kafka.core.config.DispatchConfig;
 import com.jucius.cesium.kafka.core.config.InstanceId;
 import com.jucius.cesium.kafka.core.config.KafkaConfig;
+import com.jucius.cesium.kafka.core.config.RelayConfig;
 import com.jucius.cesium.kafka.core.config.Role;
 import com.jucius.cesium.kafka.core.config.RouteConfig;
 import com.jucius.cesium.kafka.core.config.StartupChecks;
@@ -84,15 +85,6 @@ final class EngineHarness implements AutoCloseable {
     }
 
     private static final Duration STOP_TIMEOUT = Duration.ofSeconds(30);
-
-    /**
-     * IT-friendly poll ceiling (production default: 30 s). A quiet dispatch loop sleeps in
-     * {@code poll()} up to this long (§6: the timeout is {@code min(nextDeadline - now, ceiling)}),
-     * and idle cursor advancement only runs between polls — a 30 s ceiling would make tests
-     * awaiting an idle commit wait out a near-full poll cycle. 2 s keeps idle advancement and
-     * shutdown prompt without changing any transactional behavior.
-     */
-    private static final Duration IT_MAX_POLL_TIMEOUT = Duration.ofSeconds(2);
 
     private final CesiumConfig config;
     private final Admin admin;
@@ -187,7 +179,7 @@ final class EngineHarness implements AutoCloseable {
         }
         if (config.roles().contains(Role.DISPATCH)) {
             DispatchLoop loop = new DispatchLoop(
-                    dispatchLoopConfig(),
+                    DispatchLoopConfig.from(config, Runtime.getRuntime().maxMemory()),
                     clients.newTrackerConsumer(),
                     clients::newDispatchProducer,
                     store,
@@ -408,35 +400,6 @@ final class EngineHarness implements AutoCloseable {
                 meterRegistry);
     }
 
-    /**
-     * The production {@code DispatchLoopConfig} derivation with the {@link #IT_MAX_POLL_TIMEOUT}
-     * ceiling swapped in (records have no withers; every other component is exactly what
-     * {@code DispatchLoopConfig.from} derived).
-     */
-    private DispatchLoopConfig dispatchLoopConfig() {
-        DispatchLoopConfig derived =
-                DispatchLoopConfig.from(config, Runtime.getRuntime().maxMemory());
-        return new DispatchLoopConfig(
-                derived.trackerTopic(),
-                derived.sourceTopic(),
-                derived.maxBatchEntries(),
-                derived.maxBatchBytes(),
-                IT_MAX_POLL_TIMEOUT,
-                derived.drainSlice(),
-                derived.idleCursorInterval(),
-                derived.fetchTimeout(),
-                derived.penaltyBackoff(),
-                derived.penaltyBackoffMax(),
-                derived.onUnfetchablePayload(),
-                derived.onUnrelayable(),
-                derived.maxPendingPerPartition(),
-                derived.maxPendingTotal(),
-                derived.commitRetryLimit(),
-                derived.parkThreshold(),
-                derived.retryBackoffInitial(),
-                derived.retryBackoffMax());
-    }
-
     private void closeStoreQuietly() {
         if (store == null) {
             return;
@@ -511,6 +474,7 @@ final class EngineHarness implements AutoCloseable {
         private Long batchMaxBytes;
         private final Map<String, String> kafkaProperties = new HashMap<>();
         private Integer sidecarMaxBytes;
+        private RelayConfig relay;
         private UnaryOperator<SeekFetcher> seekFetcherDecorator = UnaryOperator.identity();
 
         Builder applicationId(String applicationId) {
@@ -600,6 +564,11 @@ final class EngineHarness implements AutoCloseable {
 
         Builder trackerTopic(String topic) {
             this.trackerTopic = topic;
+            return this;
+        }
+
+        Builder relay(RelayConfig relay) {
+            this.relay = relay;
             return this;
         }
 
@@ -728,7 +697,7 @@ final class EngineHarness implements AutoCloseable {
                             new TopicRef(destinationTopic),
                             new TrackerConfig(trackerTopic, bootstrap, Optional.empty()),
                             Optional.of(new TopicRef(dlqTopic)),
-                            null),
+                            relay),
                     new DelayConfig(delayMax, onOverMax, onMalformedHeader),
                     null,
                     // Small per-partition pending cap; IT loads never approach it (overridable for the

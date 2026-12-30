@@ -63,6 +63,7 @@ class SeekConsumerPropertiesTest {
         assertEquals(KafkaClientFactory.SEEK_FETCH_MAX_BYTES, defaults.getProperty("fetch.max.bytes"));
         assertEquals(
                 KafkaClientFactory.SEEK_MAX_PARTITION_FETCH_BYTES, defaults.getProperty("max.partition.fetch.bytes"));
+        assertEquals("10", defaults.getProperty("fetch.max.wait.ms"), "a quiet source must not delay the next batch");
 
         KafkaConfig overlaid = new KafkaConfig(
                 null,
@@ -70,13 +71,15 @@ class SeekConsumerPropertiesTest {
                 null,
                 null,
                 null,
-                new KafkaConfig.ClientOverrides(Map.of("max.partition.fetch.bytes", "2097152")),
+                new KafkaConfig.ClientOverrides(
+                        Map.of("max.partition.fetch.bytes", "2097152", "fetch.max.wait.ms", "250")),
                 null,
                 null,
                 null);
         Properties props = new KafkaClientFactory(config(overlaid)).seekConsumerProperties();
         assertEquals("1048576", props.getProperty("fetch.max.bytes"), "tuned defaults are overridable (§8)");
         assertEquals("2097152", props.getProperty("max.partition.fetch.bytes"), "overlay wins over common");
+        assertEquals("250", props.getProperty("fetch.max.wait.ms"));
     }
 
     @Test

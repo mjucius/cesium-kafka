@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.apache.kafka.common.InvalidRecordException;
 import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.errors.CorruptRecordException;
+import org.apache.kafka.common.errors.InvalidTimestampException;
 import org.apache.kafka.common.errors.NetworkException;
 import org.apache.kafka.common.errors.NotEnoughReplicasException;
 import org.apache.kafka.common.errors.RecordTooLargeException;
@@ -27,6 +28,12 @@ class UnrelayableRejectionsTest {
     @Test
     void invalidRecordIsPermanent() {
         assertTrue(UnrelayableRejections.isPermanentRecordRejection(new InvalidRecordException("invalid")));
+    }
+
+    @Test
+    void invalidTimestampIsPermanent() {
+        // INVALID_TIMESTAMP: the destination's message.timestamp.*.max.ms rejects it on every retry.
+        assertTrue(UnrelayableRejections.isPermanentRecordRejection(new InvalidTimestampException("too old")));
     }
 
     @Test

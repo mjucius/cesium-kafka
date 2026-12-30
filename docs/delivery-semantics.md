@@ -303,7 +303,7 @@ lateness:
   at most 0.3 s late; in the first second after startup, up to 0.8 s
   ([`performance.md`](performance.md) §3.4).
 - A source partition with no new writes. Back-to-back due batches on it can each wait up to the
-  seek consumer's `fetch.max.wait.ms` (500 ms by default) for the payload fetch.
+  seek consumer's `fetch.max.wait.ms` (10 ms by default) for the payload fetch.
 - Due-storms drain in due order, time-sliced, late but exactly once. The loop interleaves polls to
   keep membership alive instead of dropping records.
 - Clock skew between dispatch workers shifts firing by the skew; NTP is assumed, and the

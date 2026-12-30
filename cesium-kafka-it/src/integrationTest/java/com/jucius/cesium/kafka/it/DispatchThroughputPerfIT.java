@@ -44,7 +44,7 @@ import org.slf4j.LoggerFactory;
  *       p50 = 2 ms confirms an already-pending entry dispatches almost immediately. The p99 tail
  *       (~480 ms on this dev box) is thus NOT that floor — a floor would lift p50 too — but the
  *       payload fetch waiting for the seek consumer's in-flight fetch, which the broker holds for
- *       {@code fetch.max.wait.ms} (500 ms by default) once the source partition goes quiet at the end
+ *       {@code fetch.max.wait.ms} (500 ms then, 10 ms by default now) once the source partition goes quiet at the end
  *       of the trickle. p99 is read off the relay timestamp, taken when a dispatch batch starts, so
  *       it leaves out that batch's own fetch and commit; it is reported against the 250 ms SLO; see
  *       docs/performance.md §3.
