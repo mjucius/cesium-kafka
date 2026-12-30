@@ -54,6 +54,12 @@ Both used the same tests: `cesium-kafka-benchmarks` (JMH 1.37, `-Xmx2g`, 1–2 M
 hot paths in §2, and the `*PerfIT` suite in `cesium-kafka-it` (in-JVM `EngineHarness`, 1 GiB test
 worker, 50 k–200 k records) for §3. The dedicated lane scales them up via `-Dperf.*` / `-Dsoak.*`.
 
+Raw results: [`baseline.json`](../cesium-kafka-benchmarks/results/baseline.json) (hot paths, macOS),
+[`linux-vm-2.2.0.json`](../cesium-kafka-benchmarks/results/linux-vm-2.2.0.json) (hot paths, Linux),
+[`linux-vm-macro.txt`](../cesium-kafka-benchmarks/results/linux-vm-macro.txt) (end to end, Linux), and
+[`benches/results`](https://github.com/mjucius/cesium-kafka-rust/tree/main/benches/results) in the Rust
+repository for the container runs at the top of this page.
+
 > **Hardware caveat.** The design `§11.4` targets assume server-class x86 with a large L3 and a
 > multi-broker cluster. Neither machine is that: one is a laptop chip, the other a small shared VM, and
 > both ran a single local broker. A server-class measurement is still pending (§9).

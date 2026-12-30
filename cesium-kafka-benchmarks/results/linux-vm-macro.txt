@@ -1,0 +1,56 @@
+# Output of the *PerfIT, SubSecondDelayIT and soak tests on the Linux VM described in docs/performance.md section 1, 2026-12-30.
+# The soak runs use the default pending limit, as SoakPerfIT does since 2.2.0.
+
+## 2.2.0, run 1
+DispatchThroughputPerfIT: MEASURED dispatch throughput (incl. re-fetch) = 96687 rec/s (observed 50000 over 0.41 s steady-state window) [COARSE WINDOW <1s — read as order-of-magnitude headroom, not a point SLA] | target ≥10k rec/s (CI) / ≥50k (dedicated) [§11.4]
+DispatchThroughputPerfIT: MEASURED dispatch_lag idle arrivals: p50=0ms p99=29ms max=97ms mean=1.0ms (n=300) | SLO p99 ≤ 250 ms [§11.4]
+SubSecondDelayIT: MEASURED sub-second lateness (first read_committed sight minus requested time) | delay 0ms: p50=10ms p99=196ms max=203ms, relayed at ingest 200/200 | delay 50ms: p50=5ms p99=147ms max=170ms, relayed at ingest 38/200 | delay 300ms: p50=6ms p99=20ms max=26ms, relayed at ingest 0/200 | delay 900ms: p50=6ms p99=16ms max=24ms, relayed at ingest 0/200 | not in the percentiles: warm-up max=307ms, drain max=198ms
+
+## 2.2.0, run 2
+BurstPerfIT: MEASURED burst: 100000 entries drained in 1.03s (96899 rec/s); membership Δ assigned=0.0 revoked=0.0 lost=0.0; pollGap=0.00s
+DispatchThroughputPerfIT: MEASURED dispatch throughput (incl. re-fetch) = 152355 rec/s (observed 50000 over 0.26 s steady-state window) [COARSE WINDOW <1s — read as order-of-magnitude headroom, not a point SLA] | target ≥10k rec/s (CI) / ≥50k (dedicated) [§11.4]
+DispatchThroughputPerfIT: MEASURED dispatch_lag idle arrivals: p50=0ms p99=23ms max=89ms mean=1.1ms (n=300) | SLO p99 ≤ 250 ms [§11.4]
+HeterogeneousReplayPerfIT: MEASURED cursor-v2 replay: replay=1501 records (≈ DELTA 1500), full history=17513 records (≈2V+Δ+pins); replay is 8.6% of history | published formula ≈ traffic-since-last-commit [§3.5/R1]
+IngestThroughputPerfIT: MEASURED ingest throughput = 113145 rec/s (observed 50000 over 0.35 s steady-state window) [COARSE WINDOW <1s — read as order-of-magnitude headroom, not a point SLA] | target ≥20k rec/s (CI) / ≥100k (dedicated) [§11.4]
+LargePayloadPerfIT: MEASURED large-payload: 32 × 1 MiB drained in 8 dispatch txns (expected ≈8); budget 4 MiB; heap used 24→322 MiB | §5.4 fetch budget holds [R8]
+SubSecondDelayIT: MEASURED sub-second lateness (first read_committed sight minus requested time) | delay 0ms: p50=9ms p99=185ms max=196ms, relayed at ingest 200/200 | delay 50ms: p50=4ms p99=140ms max=163ms, relayed at ingest 25/200 | delay 300ms: p50=5ms p99=13ms max=35ms, relayed at ingest 0/200 | delay 900ms: p50=5ms p99=12ms max=18ms, relayed at ingest 0/200 | not in the percentiles: warm-up max=228ms, drain max=100ms
+
+## 2.2.0, run 3
+BurstPerfIT: MEASURED burst: 100000 entries drained in 1.23s (81566 rec/s); membership Δ assigned=0.0 revoked=0.0 lost=0.0; pollGap=0.00s
+DispatchThroughputPerfIT: MEASURED dispatch throughput (incl. re-fetch) = 130754 rec/s (observed 50000 over 0.31 s steady-state window) [COARSE WINDOW <1s — read as order-of-magnitude headroom, not a point SLA] | target ≥10k rec/s (CI) / ≥50k (dedicated) [§11.4]
+DispatchThroughputPerfIT: MEASURED dispatch_lag idle arrivals: p50=0ms p99=33ms max=101ms mean=1.1ms (n=300) | SLO p99 ≤ 250 ms [§11.4]
+HeterogeneousReplayPerfIT: MEASURED cursor-v2 replay: replay=1501 records (≈ DELTA 1500), full history=17513 records (≈2V+Δ+pins); replay is 8.6% of history | published formula ≈ traffic-since-last-commit [§3.5/R1]
+IngestThroughputPerfIT: MEASURED ingest throughput = 187672 rec/s (observed 50000 over 0.20 s steady-state window) [COARSE WINDOW <1s — read as order-of-magnitude headroom, not a point SLA] | target ≥20k rec/s (CI) / ≥100k (dedicated) [§11.4]
+LargePayloadPerfIT: MEASURED large-payload: 32 × 1 MiB drained in 8 dispatch txns (expected ≈8); budget 4 MiB; heap used 24→321 MiB | §5.4 fetch budget holds [R8]
+SubSecondDelayIT: MEASURED sub-second lateness (first read_committed sight minus requested time) | delay 0ms: p50=11ms p99=221ms max=299ms, relayed at ingest 200/200 | delay 50ms: p50=5ms p99=169ms max=244ms, relayed at ingest 24/200 | delay 300ms: p50=6ms p99=67ms max=105ms, relayed at ingest 0/200 | delay 900ms: p50=6ms p99=56ms max=112ms, relayed at ingest 0/200 | not in the percentiles: warm-up max=228ms, drain max=202ms
+
+## 2.2.0, soaks
+SoakPerfIT: SOAK (scaled): total=200000 partitions=4 window=120000ms | produced in 1.0s; exactly-once OK (200000 keys); not-before-time OK (tol 150ms); maxLate=2796ms
+CrashLoopSoakIT: CRASH-LOOP SOAK: 73100 records at 200/s, 6 min of kills: 24 SIGKILLs, 13 crash-point halts, 37 restarts (15 armed); exactly-once and never-early OK; maxLate=22201ms; took 431s
+
+## 2.1.9, run 1
+DispatchThroughputPerfIT: MEASURED dispatch throughput (incl. re-fetch) = 64875 rec/s (observed 50000 over 0.62 s steady-state window) [COARSE WINDOW <1s — read as order-of-magnitude headroom, not a point SLA] | target ≥10k rec/s (CI) / ≥50k (dedicated) [§11.4]
+DispatchThroughputPerfIT: MEASURED dispatch_lag idle arrivals: p50=1ms p99=480ms max=501ms mean=76.3ms (n=300) | SLO p99 ≤ 250 ms [§11.4]
+SubSecondDelayIT: MEASURED sub-second lateness (first read_committed sight minus requested time) | delay 0ms: p50=117ms p99=309ms max=330ms, relayed at ingest 200/200 | delay 50ms: p50=80ms p99=271ms max=292ms, relayed at ingest 120/200 | delay 300ms: p50=12ms p99=117ms max=136ms, relayed at ingest 0/200 | delay 900ms: p50=10ms p99=105ms max=134ms, relayed at ingest 0/200 | not in the percentiles: warm-up max=321ms, drain max=992ms
+
+## 2.1.9, run 2
+BurstPerfIT: MEASURED burst: 100000 entries drained in 1.22s (81900 rec/s); membership Δ assigned=0.0 revoked=0.0 lost=0.0; pollGap=0.00s
+DispatchThroughputPerfIT: MEASURED dispatch throughput (incl. re-fetch) = 131504 rec/s (observed 50000 over 0.30 s steady-state window) [COARSE WINDOW <1s — read as order-of-magnitude headroom, not a point SLA] | target ≥10k rec/s (CI) / ≥50k (dedicated) [§11.4]
+DispatchThroughputPerfIT: MEASURED dispatch_lag idle arrivals: p50=0ms p99=477ms max=489ms mean=76.0ms (n=300) | SLO p99 ≤ 250 ms [§11.4]
+HeterogeneousReplayPerfIT: MEASURED cursor-v2 replay: replay=1501 records (≈ DELTA 1500), full history=17513 records (≈2V+Δ+pins); replay is 8.6% of history | published formula ≈ traffic-since-last-commit [§3.5/R1]
+IngestThroughputPerfIT: MEASURED ingest throughput = 102343 rec/s (observed 50000 over 0.41 s steady-state window) [COARSE WINDOW <1s — read as order-of-magnitude headroom, not a point SLA] | target ≥20k rec/s (CI) / ≥100k (dedicated) [§11.4]
+LargePayloadPerfIT: MEASURED large-payload: 32 × 1 MiB drained in 8 dispatch txns (expected ≈8); budget 4 MiB; heap used 24→387 MiB | §5.4 fetch budget holds [R8]
+SubSecondDelayIT: MEASURED sub-second lateness (first read_committed sight minus requested time) | delay 0ms: p50=12ms p99=235ms max=299ms, relayed at ingest 200/200 | delay 50ms: p50=8ms p99=179ms max=243ms, relayed at ingest 49/200 | delay 300ms: p50=8ms p99=37ms max=98ms, relayed at ingest 0/200 | delay 900ms: p50=7ms p99=36ms max=85ms, relayed at ingest 0/200 | not in the percentiles: warm-up max=309ms, drain max=980ms
+
+## 2.1.9, run 3
+BurstPerfIT: MEASURED burst: 100000 entries drained in 1.01s (98619 rec/s); membership Δ assigned=0.0 revoked=0.0 lost=0.0; pollGap=0.00s
+DispatchThroughputPerfIT: MEASURED dispatch throughput (incl. re-fetch) = 157528 rec/s (observed 50000 over 0.25 s steady-state window) [COARSE WINDOW <1s — read as order-of-magnitude headroom, not a point SLA] | target ≥10k rec/s (CI) / ≥50k (dedicated) [§11.4]
+DispatchThroughputPerfIT: MEASURED dispatch_lag idle arrivals: p50=0ms p99=474ms max=487ms mean=76.0ms (n=300) | SLO p99 ≤ 250 ms [§11.4]
+HeterogeneousReplayPerfIT: MEASURED cursor-v2 replay: replay=1501 records (≈ DELTA 1500), full history=17513 records (≈2V+Δ+pins); replay is 8.6% of history | published formula ≈ traffic-since-last-commit [§3.5/R1]
+IngestThroughputPerfIT: MEASURED ingest throughput = 163748 rec/s (observed 50000 over 0.21 s steady-state window) [COARSE WINDOW <1s — read as order-of-magnitude headroom, not a point SLA] | target ≥20k rec/s (CI) / ≥100k (dedicated) [§11.4]
+LargePayloadPerfIT: MEASURED large-payload: 32 × 1 MiB drained in 8 dispatch txns (expected ≈8); budget 4 MiB; heap used 24→387 MiB | §5.4 fetch budget holds [R8]
+SubSecondDelayIT: MEASURED sub-second lateness (first read_committed sight minus requested time) | delay 0ms: p50=14ms p99=213ms max=269ms, relayed at ingest 200/200 | delay 50ms: p50=9ms p99=174ms max=253ms, relayed at ingest 61/200 | delay 300ms: p50=10ms p99=28ms max=52ms, relayed at ingest 0/200 | delay 900ms: p50=7ms p99=30ms max=52ms, relayed at ingest 0/200 | not in the percentiles: warm-up max=307ms, drain max=993ms
+
+## 2.1.9, soaks
+SoakPerfIT: SOAK (scaled): total=200000 partitions=4 window=120000ms | produced in 1.0s; exactly-once OK (200000 keys); not-before-time OK (tol 150ms); maxLate=11012ms
+CrashLoopSoakIT: CRASH-LOOP SOAK: 75900 records at 200/s, 6 min of kills: 20 SIGKILLs, 10 crash-point halts, 30 restarts (11 armed); exactly-once and never-early OK; maxLate=234703ms; took 446s

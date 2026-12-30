@@ -7,6 +7,8 @@ these numbers fit with the macro results is in [`docs/performance.md`](../../doc
 > **macOS, Apple M3.** This is the committed baseline, measured on 2026-06-06 with 1.0.0. The code it
 > measures is unchanged in 2.2.0. Section 2 of [`docs/performance.md`](../../docs/performance.md) also
 > has a run on a Linux VM, which is different hardware and not comparable with this one.
+> Its raw results are in [`linux-vm-2.2.0.json`](linux-vm-2.2.0.json), and those of the end-to-end tests with
+> 2.2.0 and 2.1.9 in [`linux-vm-macro.txt`](linux-vm-macro.txt).
 
 ## Run metadata
 
