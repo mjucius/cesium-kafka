@@ -25,4 +25,9 @@ public interface FetchResult {
      * @throws IllegalStateException when {@code outcome(i) != FOUND}
      */
     ConsumerRecord<byte[], byte[]> record(int i);
+
+    /** Bytes of all {@code FOUND} records as counted against the budget; {@code 0} if unknown. */
+    default long fetchedBytes() {
+        return 0;
+    }
 }

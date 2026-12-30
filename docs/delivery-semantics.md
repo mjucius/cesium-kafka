@@ -304,7 +304,10 @@ lateness:
   ([`performance.md`](performance.md) §3.4).
 - A source partition with no new writes. Back-to-back due batches on it can each wait up to the
   seek consumer's `fetch.max.wait.ms` (10 ms by default) for the payload fetch.
-- Due-storms drain in due order, time-sliced, late but exactly once. The loop interleaves polls to
+- Due-storms drain time-sliced, late but exactly once, and only roughly in due order: when more than
+  one batch is due, up to 8 batches (`dispatch.batch.max-entries` each) are taken in due order and
+  dispatched together in source order, so that the source is read once for all of them. Nothing goes
+  out early. The loop interleaves polls to
   keep membership alive instead of dropping records.
 - Clock skew between dispatch workers shifts firing by the skew; NTP is assumed, and the
   `cesium_dispatch_lag_seconds` histogram (actual − scheduled) surfaces it. No EOS impact.

@@ -57,6 +57,7 @@ final class ScriptedTrackerStore implements TrackerBackedStore {
     final Map<Integer, Long> barriers = new HashMap<>();
     final Set<Integer> recovering = new HashSet<>();
     final Set<Integer> forceRecovering = new HashSet<>();
+    final List<Integer> pollLimits = new ArrayList<>();
     long nextDeadlineMs = Long.MAX_VALUE;
     long oldestPendingDeadlineMs = Long.MAX_VALUE;
 
@@ -71,6 +72,7 @@ final class ScriptedTrackerStore implements TrackerBackedStore {
 
     @Override
     public DueBatch pollDue(long nowMs, int maxBatch) {
+        pollLimits.add(maxBatch);
         DueBatch next = dueQueue.poll();
         return next == null ? ArrayDueBatch.builder().build() : next;
     }

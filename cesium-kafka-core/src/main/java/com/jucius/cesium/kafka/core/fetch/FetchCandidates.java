@@ -22,8 +22,7 @@ import java.util.Objects;
  * single pass, and the per-partition sort is adaptive (TimSort) on the nearly-sorted common case.
  *
  * <p>Runs surface in <em>first-appearance order</em> of the batch, which approximates due order
- * across partitions — when the overall fetch deadline exhausts mid-pass, the entries forfeited to
- * {@code TRANSIENT} are the ones that were due latest.
+ * across partitions.
  *
  * <p>Built and consumed on the dispatch thread only, like the batch it views.
  */

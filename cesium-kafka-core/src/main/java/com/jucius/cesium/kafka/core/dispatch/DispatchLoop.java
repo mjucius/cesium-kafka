@@ -11,6 +11,7 @@ import com.jucius.cesium.kafka.api.store.DueBatch;
 import com.jucius.cesium.kafka.api.store.TrackerBackedStore;
 import com.jucius.cesium.kafka.api.store.TrackerCursor;
 import com.jucius.cesium.kafka.api.store.TrackerRecordData;
+import com.jucius.cesium.kafka.core.fetch.FetchCandidates;
 import com.jucius.cesium.kafka.core.fetch.FetchOutcome;
 import com.jucius.cesium.kafka.core.fetch.FetchResult;
 import com.jucius.cesium.kafka.core.fetch.SeekFetcher;
@@ -33,7 +34,9 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -50,6 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.kafka.clients.consumer.CloseOptions;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -191,6 +195,21 @@ public final class DispatchLoop implements Runnable {
      */
     static final String PENDING_OLDEST_DEADLINE_METRIC = "cesium.pending.oldest.deadline.seconds";
 
+    /**
+     * Batches taken from a backlog at once. Their payloads may lie anywhere in the source, so each
+     * pass over it should serve several batches.
+     */
+    static final int WINDOW_BATCHES = 8;
+
+    /** No further batch of a window starts after this long without a tracker poll. */
+    static final long WINDOW_MAX_MS = 5_000;
+
+    /** Bound on the time spent on tracker intake between two windows. */
+    static final long CATCH_UP_MAX_MS = 500;
+
+    /** Lower bound on a batch whose size follows from the payload size. */
+    private static final int MIN_BATCH_ENTRIES = 100;
+
     private final DispatchLoopConfig config;
     private final Consumer<byte[], byte[]> consumer;
     private final TrackerBackedStore store;
@@ -229,6 +248,12 @@ public final class DispatchLoop implements Runnable {
      * wedging the partition. Loop-thread-confined; pruned on commit and on shard drop.
      */
     private final Map<SourceCoord, Unrelayable> unrelayable = new HashMap<>();
+
+    /** Batches of the current window that are still to be dispatched; empty outside the drain. */
+    private final ArrayDeque<DueBatch> window = new ArrayDeque<>();
+
+    /** Moving average of the bytes one payload counts against the fetch budget; 0 = not known yet. */
+    private double averagePayloadBytes;
 
     /** Unrelayable DLQ notices sent in the current dispatch transaction; counted only on commit. */
     private int unrelayableDlq;
@@ -417,6 +442,9 @@ public final class DispatchLoop implements Runnable {
         applyRecords(records);
         reportPositions();
         resolveNewAssignments();
+        if (!records.isEmpty() && !catchUp()) {
+            return;
+        }
         if (clock.millis() >= backoffUntilMs) {
             drainDue();
         }
@@ -699,27 +727,116 @@ public final class DispatchLoop implements Runnable {
     // ------------------------------------------------------------------ drain & dispatch (§3.2)
 
     /**
-     * The §6 time-sliced drain: back-to-back dispatch transactions until the slice deadline, each
-     * separated by a zero-timeout poll (I3 holds — the transaction closed before the poll), so
-     * the maximum poll gap is one transaction.
+     * The §6 time-sliced drain: back-to-back dispatch transactions until the slice deadline. Every
+     * window of batches is followed by zero-timeout polls (I3 holds — the transactions closed before
+     * the poll), so the maximum poll gap is one window: a single transaction, or under a backlog up
+     * to {@value #WINDOW_BATCHES} of them, the last of which starts within {@value #WINDOW_MAX_MS} ms.
      */
     private void drainDue() {
         long sliceDeadlineMs = clock.millis() + config.drainSlice().toMillis();
         while (running.get() && clock.millis() < sliceDeadlineMs) {
-            DueBatch batch = store.pollDue(clock.millis(), config.maxBatchEntries());
-            if (batch.size() == 0) {
+            fillWindow();
+            if (window.isEmpty()) {
                 return;
             }
-            if (!dispatchBatch(batch)) {
+            long windowDeadlineMs = Math.min(sliceDeadlineMs, clock.millis() + WINDOW_MAX_MS);
+            boolean first = true;
+            boolean progress = true;
+            // After trouble with a source partition the rest is planned anew, without that partition.
+            while (progress
+                    && !window.isEmpty()
+                    && (first || (running.get() && clock.millis() < windowDeadlineMs && penaltyStreaks.isEmpty()))) {
+                progress = dispatchBatch(window.remove());
+                first = false;
+            }
+            for (DueBatch batch : window) {
+                store.onBatchAborted(batch); // never attempted: restoring is definitive
+            }
+            window.clear();
+            if (!progress) {
                 return; // failure or nothing settle-able: backoff/penalties pace the retry
             }
+            if (!catchUp()) {
+                return;
+            }
+            applyBackpressure();
+        }
+    }
+
+    /**
+     * Applies what the tracker consumer has at hand, polling with a zero timeout (at least once) until
+     * it runs dry, a window's worth of records arrived or {@value #CATCH_UP_MAX_MS} ms passed. If
+     * intake fell behind the drain, each window would hold only the few entries known so far, and
+     * every one of them costs a pass over the source.
+     *
+     * @return false after a transient poll failure (backoff armed)
+     */
+    private boolean catchUp() {
+        long deadlineMs = clock.millis() + CATCH_UP_MAX_MS;
+        long limit = (long) config.maxBatchEntries() * WINDOW_BATCHES;
+        long applied = 0;
+        do {
             ConsumerRecords<byte[], byte[]> records = pollTracker(Duration.ZERO);
             if (records == null) {
-                return;
+                return false;
             }
             applyRecords(records);
             reportPositions();
+            if (records.isEmpty()) {
+                return true;
+            }
+            applied += records.count();
+        } while (running.get() && applied < limit && clock.millis() < deadlineMs);
+        return true;
+    }
+
+    /**
+     * Pops the next batch, or under a backlog up to {@value #WINDOW_BATCHES} at once. Those share the
+     * entries by source offset, each covering the next stretch of every partition, so that the
+     * fetcher reads the source once for all of them. Otherwise each batch of a backlog with
+     * scattered offsets would scan most of the source again. While anything is failing, a window is
+     * a single batch.
+     */
+    private void fillWindow() {
+        int batchEntries = batchEntries();
+        boolean careful = failureStreak > 0 || !penaltyStreaks.isEmpty() || !unrelayable.isEmpty();
+        int limit = careful ? batchEntries : (int) Math.min(Integer.MAX_VALUE, (long) batchEntries * WINDOW_BATCHES);
+        DueBatch due = store.pollDue(clock.millis(), limit);
+        if (due.size() <= batchEntries) {
+            if (due.size() > 0) {
+                window.add(due);
+            }
+            return;
         }
+        int batches = Math.ceilDiv(due.size(), batchEntries);
+        List<FetchCandidates.PartitionRun> runs = FetchCandidates.of(due).runs();
+        int[] order = new int[due.size()];
+        int count = 0;
+        for (int b = 0; b < batches; b++) {
+            for (FetchCandidates.PartitionRun run : runs) {
+                int end = (int) ((long) run.entryCount() * (b + 1) / batches);
+                for (int j = (int) ((long) run.entryCount() * b / batches); j < end; j++) {
+                    order[count++] = run.batchIndex(j);
+                }
+            }
+        }
+        // Cut to size here: rounding per partition may have made a stretch slightly too long.
+        for (int from = 0; from < count; from += batchEntries) {
+            int[] indices = Arrays.copyOfRange(order, from, Math.min(count, from + batchEntries));
+            window.add(DueBatchView.select(due, indices, indices.length));
+        }
+    }
+
+    /**
+     * Entries per batch: {@code dispatch.batch.max-entries}, or fewer if payloads are so large that
+     * the byte budget would cut the batch short anyway.
+     */
+    private int batchEntries() {
+        if (averagePayloadBytes <= 0) {
+            return config.maxBatchEntries();
+        }
+        double fitting = 0.9 * config.maxBatchBytes() / averagePayloadBytes;
+        return (int) Math.min(config.maxBatchEntries(), Math.max(MIN_BATCH_ENTRIES, fitting));
     }
 
     /**
@@ -745,6 +862,11 @@ public final class DispatchLoop implements Runnable {
             return false;
         }
         Classified classified = classify(batch, fetched);
+        int found = classified.foundCount + classified.rejectedCount;
+        if (found > 0 && fetched.fetchedBytes() > 0) {
+            double average = (double) fetched.fetchedBytes() / found;
+            averagePayloadBytes = averagePayloadBytes == 0 ? average : (3 * averagePayloadBytes + average) / 4;
+        }
         if (classified.goneCount > 0 && config.onUnfetchablePayload() == UnfetchablePayloadPolicy.FAIL) {
             // Nothing produced yet: restore (definitive), then surface the environment failure.
             store.onBatchAborted(batch);
@@ -767,7 +889,12 @@ public final class DispatchLoop implements Runnable {
         try {
             cursors = transact(batch, settledView, classified, fetched, nowMs);
         } catch (InDoubtCommit inDoubt) {
-            recoverFromInDoubtCommit(distinctPartitions(batch), inDoubt);
+            // The shards are rebuilt, so the rest of the window must not be restored into them.
+            Set<Integer> partitions = new TreeSet<>(partitionsOf(batch));
+            window.forEach(waiting -> partitions.addAll(partitionsOf(waiting)));
+            window.clear();
+            recoverFromInDoubtCommit(
+                    partitions.stream().mapToInt(Integer::intValue).toArray(), inDoubt);
             return false;
         } catch (LoopFatalException fatal) {
             txn.abortIfInFlight();
@@ -1169,6 +1296,10 @@ public final class DispatchLoop implements Runnable {
                 .distinct()
                 .sorted()
                 .toArray();
+    }
+
+    private static Set<Integer> partitionsOf(DueBatch batch) {
+        return IntStream.of(distinctPartitions(batch)).boxed().collect(Collectors.toSet());
     }
 
     private static int[] distinctPartitions(DueBatch batch) {

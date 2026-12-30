@@ -20,6 +20,13 @@ All notable changes to this project will be documented in this file. The format 
   `route.relay.on-unrelayable`. Before, it was retried endlessly and blocked its source partition.
 
 ### Changed
+- Dispatch reads the payloads of all source partitions at the same time instead of one partition after
+  another, and continues where the last read stopped instead of seeking again for every batch.
+- Dispatch reads the tracker until it has caught up before it plans the next batches. At high rates
+  with mixed delays it could fall behind and stay behind, seconds late, with CPU time to spare.
+- Under a backlog, dispatch plans up to 8 batches together and sends their records in source order, so
+  that one pass over the source serves all of them. Overdue records can therefore go out slightly out
+  of due order. Nothing goes out early, and `dispatch.batch.max-entries` still limits a transaction.
 - The seek consumer's `fetch.max.wait.ms` defaults to 10 ms instead of Kafka's 500 ms, so a batch that
   comes due on a quiet source partition no longer waits for an earlier fetch to run out. Set it in
   `kafka.seek-consumer.properties` to change it back.

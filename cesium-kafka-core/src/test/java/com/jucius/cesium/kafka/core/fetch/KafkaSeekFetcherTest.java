@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
@@ -47,7 +48,7 @@ class KafkaSeekFetcherTest {
     private static final long NOW = 1_700_000_000_000L;
 
     private final MutableClock clock = new MutableClock(NOW);
-    private final MockConsumer<byte[], byte[]> consumer = new MockConsumer<>("none");
+    private final CountingConsumer consumer = new CountingConsumer();
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final KafkaSeekFetcher fetcher =
             new KafkaSeekFetcher(TOPIC, Duration.ofSeconds(2), consumer, registry, clock);
@@ -183,13 +184,108 @@ class KafkaSeekFetcherTest {
     void transportErrorMarksOnlyThatPartitionTransient() {
         assignWithLogStartZero(0, 1);
         consumer.addRecord(record(1, 3, 10));
-        consumer.setPollException(new KafkaException("fetch failed"));
+        consumer.addRecord(record(1, 4, 10));
+        consumer.failWhileReading = tp(0); // the client doesn't say which partition an error is about
         ArrayDueBatch batch = ArrayDueBatch.of(new int[] {0, 1}, new long[] {5, 3});
 
         FetchResult result = fetcher.fetch(batch, 1 << 20, NOW + 30_000);
 
-        assertEquals(FetchOutcome.TRANSIENT, result.outcome(0), "partition 0's run hit the exception");
+        assertEquals(FetchOutcome.TRANSIENT, result.outcome(0), "partition 0 keeps failing on its own");
         assertEquals(FetchOutcome.FOUND, result.outcome(1), "partition 1 is isolated from 0's transport failure");
+
+        consumer.failWhileReading = null;
+        consumer.addRecord(record(0, 5, 10));
+        assertEquals(
+                FetchOutcome.FOUND,
+                fetcher.fetch(ArrayDueBatch.of(new int[] {0}, new long[] {5}), 1 << 20, NOW + 30_000)
+                        .outcome(0),
+                "the partition recovers");
+    }
+
+    @Test
+    void partitionsAreReadTogether() {
+        assignWithLogStartZero(0, 1, 2);
+        // Partition 0 only delivers after partitions 1 and 2 did: a partition-by-partition scan would
+        // wait for it with the others still unread.
+        consumer.schedulePollTask(() -> {
+            assertEquals(Set.of(), consumer.paused(), "all partitions are being read at once");
+            consumer.addRecord(record(1, 3, 10));
+            consumer.addRecord(record(2, 3, 10));
+        });
+        consumer.schedulePollTask(() -> {
+            assertEquals(Set.of(tp(1), tp(2)), consumer.paused(), "finished partitions are paused");
+            consumer.addRecord(record(0, 3, 10));
+        });
+
+        FetchResult result =
+                fetcher.fetch(ArrayDueBatch.of(new int[] {0, 1, 2}, new long[] {3, 3, 3}), 1 << 20, NOW + 30_000);
+
+        for (int i = 0; i < 3; i++) {
+            assertEquals(FetchOutcome.FOUND, result.outcome(i));
+        }
+        assertEquals(Set.of(tp(0), tp(1), tp(2)), consumer.paused());
+    }
+
+    @Test
+    void consecutivePassesReadOnWithoutSeeking() {
+        assignWithLogStartZero(0);
+        for (int i = 0; i < 6; i++) {
+            consumer.addRecord(record(0, i, 10));
+        }
+        fetcher.fetch(ArrayDueBatch.of(new int[] {0, 0}, new long[] {0, 1}), 1 << 20, NOW + 30_000);
+        int seeks = consumer.seeks;
+
+        // MockConsumer has handed out all six records already, so 3 and 5 can only come from memory.
+        FetchResult second =
+                fetcher.fetch(ArrayDueBatch.of(new int[] {0, 0}, new long[] {3, 5}), 1 << 20, NOW + 30_000);
+        assertEquals(FetchOutcome.FOUND, second.outcome(0));
+        assertEquals(FetchOutcome.FOUND, second.outcome(1));
+
+        consumer.addRecord(record(0, 8, 10)); // a small gap: read over it
+        FetchResult third = fetcher.fetch(ArrayDueBatch.of(new int[] {0}, new long[] {8}), 1 << 20, NOW + 30_000);
+        assertEquals(FetchOutcome.FOUND, third.outcome(0));
+        assertEquals(seeks, consumer.seeks, "nothing needed a seek");
+    }
+
+    @Test
+    void goingBackFarAheadOrAfterAPauseSeeks() {
+        assignWithLogStartZero(0);
+        consumer.addRecord(record(0, 10, 10));
+        fetcher.fetch(ArrayDueBatch.of(new int[] {0}, new long[] {10}), 1 << 20, NOW + 30_000);
+
+        int seeks = consumer.seeks;
+        consumer.schedulePollTask(() -> consumer.addRecord(record(0, 4, 10)));
+        FetchResult back = fetcher.fetch(ArrayDueBatch.of(new int[] {0}, new long[] {4}), 1 << 20, NOW + 30_000);
+        assertEquals(FetchOutcome.FOUND, back.outcome(0), "an earlier offset is fetched again, not taken for gone");
+        assertEquals(seeks + 1, consumer.seeks);
+
+        consumer.addRecord(record(0, 10_000_000, 10));
+        fetcher.fetch(ArrayDueBatch.of(new int[] {0}, new long[] {10_000_000}), 1 << 20, NOW + 30_000);
+        assertEquals(seeks + 2, consumer.seeks, "a gap of many megabytes is not worth reading");
+
+        clock.advanceMillis(KafkaSeekFetcher.REUSE_MS + 1);
+        consumer.addRecord(record(0, 10_000_001, 10));
+        fetcher.fetch(ArrayDueBatch.of(new int[] {0}, new long[] {10_000_001}), 1 << 20, clock.millis() + 30_000);
+        assertEquals(seeks + 3, consumer.seeks, "nothing old is served from memory");
+    }
+
+    @Test
+    void recordsKeptBetweenPassesAreBounded() {
+        assignWithLogStartZero(0);
+        int size = 1 << 20;
+        for (int i = 0; i < 20; i++) {
+            consumer.addRecord(record(0, i, size));
+        }
+        fetcher.fetch(ArrayDueBatch.of(new int[] {0}, new long[] {0}), 1 << 30, NOW + 30_000);
+        assertEquals(0, fetcher.heldBytes(), "19 MiB exceed the bound, so none are kept");
+
+        consumer.schedulePollTask(() -> {
+            consumer.addRecord(record(0, 1, size));
+            consumer.addRecord(record(0, 2, size));
+        });
+        FetchResult next = fetcher.fetch(ArrayDueBatch.of(new int[] {0}, new long[] {1}), 1 << 30, NOW + 30_000);
+        assertEquals(FetchOutcome.FOUND, next.outcome(0), "read again after a seek back");
+        assertEquals(size, fetcher.heldBytes());
     }
 
     @Test
@@ -451,6 +547,30 @@ class KafkaSeekFetcherTest {
         assertTrue(consumer.closed());
         ArrayDueBatch batch = ArrayDueBatch.of(new int[] {0}, new long[] {5});
         assertThrows(IllegalStateException.class, () -> fetcher.fetch(batch, 1 << 20, NOW + 1));
+    }
+
+    /** Counts seeks, and can fail every poll that reads a given partition. */
+    private static final class CountingConsumer extends MockConsumer<byte[], byte[]> {
+        int seeks;
+        TopicPartition failWhileReading;
+
+        CountingConsumer() {
+            super("none");
+        }
+
+        @Override
+        public synchronized void seek(TopicPartition partition, long offset) {
+            seeks++;
+            super.seek(partition, offset);
+        }
+
+        @Override
+        public synchronized ConsumerRecords<byte[], byte[]> poll(Duration timeout) {
+            if (failWhileReading != null && !paused().contains(failWhileReading)) {
+                throw new KafkaException("fetch failed");
+            }
+            return super.poll(timeout);
+        }
     }
 
     /** Manually advanced clock: budget gating is tested without real waiting. */

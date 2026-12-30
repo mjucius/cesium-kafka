@@ -54,6 +54,10 @@ Dispatch batch default is 10,000 entries.
 > **As shipped:** the partition-affine seek-consumer pool has not shipped; each dispatch
 > loop still owns one seek consumer, and the penalty box remains the isolation mechanism.
 >
+> Since the release after 2.1.9, one pass scans all its partitions at the same time through that one
+> consumer, and a backlog is planned in windows of up to 8 batches sorted by source offset. The time
+> slice is charged per active partition, so a slow partition still can't use up the whole deadline.
+>
 > The outcome type has a fourth value besides the tri-state: `CARRY_OVER`, for entries left
 > unfetched when the byte budget trips. They return to pending with no penalty, because nothing
 > failed (`FetchOutcome`).

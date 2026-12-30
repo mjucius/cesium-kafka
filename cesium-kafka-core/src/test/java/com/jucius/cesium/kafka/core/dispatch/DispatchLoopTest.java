@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
@@ -795,6 +796,133 @@ class DispatchLoopTest {
                         + gauge.value() * 1000 + " ms");
     }
 
+    // ------------------------------------------------------------------ windows of batches
+
+    /** Six due entries whose due order is not their offset order, for batches of two. */
+    private static ArrayDueBatch scatteredBacklog() {
+        return ArrayDueBatch.of(new int[] {0, 1, 0, 1, 0, 1}, new long[] {30, 5, 10, 25, 20, 15});
+    }
+
+    @Test
+    void backlogIsSharedAmongBatchesByOffsetAndPolledForAfterwards() {
+        Harness h = new Harness(config(c -> c.maxBatchEntries = 2));
+        h.startActive(0, 1);
+        h.store.pollLimits.clear();
+        h.store.dueQueue.add(scatteredBacklog());
+        h.events.clear();
+        h.loop.runOnce();
+
+        assertEquals(2 * DispatchLoop.WINDOW_BATCHES, h.store.pollLimits.get(0));
+        assertEquals(3, h.store.committedBatches.size());
+        assertRows(h.store.committedBatches.get(0), new long[][] {{0, 10}, {1, 5}});
+        assertRows(h.store.committedBatches.get(1), new long[][] {{0, 20}, {1, 15}});
+        assertRows(h.store.committedBatches.get(2), new long[][] {{0, 30}, {1, 25}});
+        assertTrue(h.store.abortedBatches.isEmpty());
+        int lastCommit = h.events.lastIndexOf("commit");
+        assertTrue(h.events.subList(lastCommit, h.events.size()).contains("poll"), "a poll follows the window");
+    }
+
+    @Test
+    void noBatchOfAWindowExceedsTheConfiguredSize() {
+        Harness h = new Harness(config(c -> c.maxBatchEntries = 4));
+        h.startActive(0, 1, 2);
+        int[] partitions = new int[17];
+        long[] offsets = new long[17];
+        for (int i = 0; i < 17; i++) { // 9 + 5 + 3 entries, which don't divide evenly
+            partitions[i] = i < 9 ? 0 : i < 14 ? 1 : 2;
+            offsets[i] = 100 - i;
+        }
+        h.store.dueQueue.add(ArrayDueBatch.of(partitions, offsets));
+        h.loop.runOnce();
+
+        assertTrue(h.store.committedBatches.stream().allMatch(b -> b.size() <= 4));
+        assertEquals(17, h.store.committedBatches.stream().mapToInt(List::size).sum());
+        Map<Long, Long> last = new HashMap<>();
+        for (List<long[]> batch : h.store.committedBatches) {
+            for (long[] row : batch) {
+                Long before = last.put(row[0], row[1]);
+                assertTrue(before == null || before < row[1], "offsets only go up within a partition");
+            }
+        }
+    }
+
+    @Test
+    void failedBatchRestoresTheRestOfItsWindowAndTheRetryTakesOneBatch() {
+        Harness h = new Harness(config(c -> c.maxBatchEntries = 2));
+        h.startActive(0, 1);
+        h.store.pollLimits.clear();
+        h.store.dueQueue.add(scatteredBacklog());
+        h.producer().failSendOffsetsTimes = 1;
+        h.loop.runOnce();
+
+        assertTrue(h.store.committedBatches.isEmpty());
+        assertEquals(3, h.store.abortedBatches.size(), "the failed batch and the two never attempted");
+        assertEquals(6, h.store.abortedBatches.stream().mapToInt(List::size).sum());
+
+        h.clock.advanceMillis(101);
+        h.loop.runOnce();
+        assertEquals(2, h.store.pollLimits.get(1), "no window while the loop is recovering from a failure");
+    }
+
+    @Test
+    void transientPayloadEndsTheWindow() {
+        Harness h = new Harness(config(c -> c.maxBatchEntries = 2));
+        h.startActive(0, 1);
+        h.store.dueQueue.add(scatteredBacklog());
+        h.fetcher.classify(1, 5, FetchOutcome.TRANSIENT);
+        h.loop.runOnce();
+
+        assertEquals(1, h.store.committedBatches.size());
+        assertRows(h.store.committedBatches.get(0), new long[][] {{0, 10}});
+        assertEquals(
+                5,
+                h.store.abortedBatches.stream().mapToInt(List::size).sum(),
+                "the transient entry and the two batches that would have waited for partition 1 again");
+    }
+
+    @Test
+    void inDoubtCommitInAWindowDropsEveryPartitionOfItAndRestoresNothing() {
+        Harness h = new Harness(config(c -> c.maxBatchEntries = 2));
+        h.startActive(0, 1, 2);
+        h.producer().commitTransactionException = new TimeoutException("ambiguous forever");
+        // Partition 2 only appears in a later batch than the one that fails.
+        h.store.dueQueue.add(ArrayDueBatch.of(new int[] {0, 0, 0, 2}, new long[] {1, 2, 3, 4}));
+        h.events.clear();
+        h.loop.runOnce();
+
+        assertTrue(h.store.committedBatches.isEmpty());
+        assertTrue(h.store.abortedBatches.isEmpty(), "restoring into a rebuilt shard would dispatch twice");
+        assertOrder(h.events, "lost:[0, 2]", "assigned:[0, 2]", "initTransactions");
+    }
+
+    @Test
+    void largePayloadsMakeSmallerBatches() {
+        Harness h = new Harness();
+        h.startActive(0);
+        h.fetcher.bytesPerRecord = 32 * 1024; // the 32 MiB budget holds 1,024 of them
+        h.store.pollLimits.clear();
+        h.store.dueQueue.add(ArrayDueBatch.onPartition(0, NOW, 1, 2));
+        h.store.dueQueue.add(ArrayDueBatch.onPartition(0, NOW, 3, 4));
+        h.loop.runOnce();
+
+        assertEquals(10_000 * DispatchLoop.WINDOW_BATCHES, h.store.pollLimits.get(0));
+        assertEquals(921 * DispatchLoop.WINDOW_BATCHES, h.store.pollLimits.get(1));
+    }
+
+    @Test
+    void intakeCatchesUpBeforeTheDrain() {
+        Harness h = new Harness();
+        h.startActive(0);
+        for (long offset : new long[] {0, 1, 2}) { // each poll brings one more record
+            h.consumer.schedulePollTask(() -> h.consumer.addRecord(
+                    new ConsumerRecord<>(TRACKER, 0, offset, ScriptedTrackerStore.key(offset), new byte[] {1})));
+        }
+        h.store.dueQueue.add(ArrayDueBatch.onPartition(0, NOW, 1));
+        h.events.clear();
+        h.loop.runOnce();
+        assertOrder(h.events, "record:0:0", "record:0:1", "record:0:2", "begin");
+    }
+
     // ------------------------------------------------------------------ idle cursor advancement (§3.5)
 
     @Test
@@ -962,7 +1090,7 @@ class DispatchLoopTest {
         return new DispatchLoopConfig(
                 TRACKER,
                 SOURCE,
-                10_000,
+                b.maxBatchEntries,
                 32L * 1024 * 1024,
                 Duration.ofSeconds(30),
                 b.drainSlice,
@@ -987,6 +1115,7 @@ class DispatchLoopTest {
         UnrelayablePolicy onUnrelayable = UnrelayablePolicy.DLQ;
         long maxPendingPerPartition = 1_000_000;
         int parkThreshold = 5;
+        int maxBatchEntries = 10_000;
     }
 
     /** One loop with recording mocks; every collaborator wired exactly as production would. */
@@ -1240,6 +1369,7 @@ class DispatchLoopTest {
         private final Map<String, FetchOutcome> outcomes = new HashMap<>();
         RuntimeException failure;
         long advanceClockMs;
+        long bytesPerRecord;
 
         FakeFetcher(MutableClock clock) {
             this.clock = clock;
@@ -1276,6 +1406,12 @@ class DispatchLoopTest {
                                 : null);
             }
             return new FetchResult() {
+                @Override
+                public long fetchedBytes() {
+                    return bytesPerRecord
+                            * records.stream().filter(Objects::nonNull).count();
+                }
+
                 @Override
                 public int size() {
                     return n;

@@ -14,9 +14,8 @@ import com.jucius.cesium.kafka.api.store.DueBatch;
  *   <li>One classification per candidate: {@code result.size() == candidates.size()} and
  *       {@code outcome(i)} is never unset. Entries are never silently dropped — an unresolved
  *       entry is {@code TRANSIENT}, not absent (§7.3).
- *   <li>Per source partition, one {@code assign} + {@code seek(minWantedOffset)} + forward
- *       sequential scan serves all of that partition's candidates (§7.2) — never one seek per
- *       entry.
+ *   <li>Per source partition, one forward sequential scan serves all of that partition's candidates
+ *       (§7.2) — never one seek per entry. All partitions are scanned at the same time.
  *   <li>{@code GONE} requires proof: {@code beginningOffsets > wantedOffset} or the scan passed
  *       the offset; a deadline expiry is {@code TRANSIENT} and is re-checked against
  *       {@code beginningOffsets} before classification.

@@ -311,8 +311,9 @@ while (running) {
   lost shards the same way. Callbacks make no network round-trips, run no replay, and take no
   barrier snapshots; barrier work happens in the loop body (I8). Already-ACTIVE shards keep
   dispatching while new ones recover.
-- **Bounded poll gap.** Back-to-back transactions are each separated by a `poll(Duration.ZERO)`, so
-  the maximum gap between group-B polls is one transaction. It is observable as
+- **Bounded poll gap.** Back-to-back transactions are separated by a `poll(Duration.ZERO)`. Under a
+  backlog, up to 8 batches run between polls, and none of them starts later than 5 s after the last
+  poll, so the maximum gap between group-B polls is about 5 s plus one transaction. It is observable as
   `cesium_dispatch_poll_gap_seconds` and alerted well below `max.poll.interval.ms`.
 - **Graceful shutdown:** readiness flips false → every loop is signalled to stop at a transaction
   boundary and closes its own clients (ingest joined before dispatch) → store and admin client
